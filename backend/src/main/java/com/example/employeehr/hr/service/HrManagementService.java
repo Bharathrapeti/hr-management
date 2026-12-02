@@ -29,9 +29,28 @@ public class HrManagementService {
     }
 
     public List<UserView> users() {
-        return jdbc.query("SELECT user_id, name, email, role, status, employee_id FROM users ORDER BY name",
-                (rs, row) -> new UserView(rs.getLong(1), rs.getString(2), rs.getString(3),
-                        rs.getString(4), rs.getString(5), rs.getString(6)));
+        try {
+            return jdbc.query(
+                    "SELECT user_id, name, email, role, status, employee_id, first_name, last_name, job_role, age, gender, resume_file_name FROM users ORDER BY name",
+                    (rs, row) -> new UserView(
+                            rs.getLong(1),
+                            rs.getString(2),
+                            rs.getString(3),
+                            rs.getString(4),
+                            rs.getString(5),
+                            rs.getString(6),
+                            rs.getString(7),
+                            rs.getString(8),
+                            rs.getString(9),
+                            rs.getObject(10) != null ? rs.getInt(10) : null,
+                            rs.getString(11),
+                            rs.getString(12)
+                    ));
+        } catch (BadSqlGrammarException ex) {
+            return jdbc.query("SELECT user_id, name, email, role, status, employee_id FROM users ORDER BY name",
+                    (rs, row) -> new UserView(rs.getLong(1), rs.getString(2), rs.getString(3),
+                            rs.getString(4), rs.getString(5), rs.getString(6)));
+        }
     }
 
     public List<UserView> eligibleManagers() {
@@ -48,7 +67,8 @@ public class HrManagementService {
     public List<ManagerSummaryView> managers() {
         try {
             return jdbc.query("""
-                    SELECT DISTINCT u.user_id, u.name, u.email, u.role, u.status, u.employee_id
+                    SELECT DISTINCT u.user_id, u.name, u.email, u.role, u.status, u.employee_id,
+                           u.first_name, u.last_name, u.job_role, u.age, u.gender, u.resume_file_name
                     FROM users u
                     JOIN manager_access_requests r ON r.requesting_user_id = u.user_id
                     WHERE u.role = 'EMPLOYEE' AND r.status = 'APPROVED'
@@ -62,7 +82,7 @@ public class HrManagementService {
                         int assignedCount = 0;
                         try {
                             Integer count = jdbc.queryForObject(
-                                    "SELECT COUNT(*) FROM manager_employee_assignments WHERE manager_user_id = ?",
+                                    "SELECT COUNT(*) FROM manager_employee_assignments WHERE manager_user_id = ? AND revoked_at IS NULL",
                                     Integer.class, mgrId);
                             assignedCount = count != null ? count : 0;
                         } catch (Exception ignored) {}
@@ -74,11 +94,50 @@ public class HrManagementService {
                                 rs.getString(5),
                                 rs.getString(6),
                                 assignedCount,
-                                perms
+                                perms,
+                                rs.getString(7),
+                                rs.getString(8),
+                                rs.getString(9),
+                                rs.getObject(10) != null ? rs.getInt(10) : null,
+                                rs.getString(11),
+                                rs.getString(12)
                         );
                     });
         } catch (BadSqlGrammarException ex) {
-            return List.of();
+            try {
+                return jdbc.query("""
+                        SELECT DISTINCT u.user_id, u.name, u.email, u.role, u.status, u.employee_id
+                        FROM users u
+                        JOIN manager_access_requests r ON r.requesting_user_id = u.user_id
+                        WHERE u.role = 'EMPLOYEE' AND r.status = 'APPROVED'
+                        ORDER BY u.name
+                        """, (rs, row) -> {
+                            long mgrId = rs.getLong(1);
+                            List<String> perms = List.of();
+                            try {
+                                perms = permissions(mgrId);
+                            } catch (Exception ignored) {}
+                            int assignedCount = 0;
+                            try {
+                                Integer count = jdbc.queryForObject(
+                                        "SELECT COUNT(*) FROM manager_employee_assignments WHERE manager_user_id = ?",
+                                        Integer.class, mgrId);
+                                assignedCount = count != null ? count : 0;
+                            } catch (Exception ignored) {}
+                            return new ManagerSummaryView(
+                                    mgrId,
+                                    rs.getString(2),
+                                    rs.getString(3),
+                                    rs.getString(4),
+                                    rs.getString(5),
+                                    rs.getString(6),
+                                    assignedCount,
+                                    perms
+                            );
+                        });
+            } catch (BadSqlGrammarException ex2) {
+                return List.of();
+            }
         }
     }
 
@@ -115,14 +174,27 @@ public class HrManagementService {
                 "SELECT request_id FROM manager_access_requests WHERE requesting_user_id = ? AND status = 'APPROVED'",
                 Long.class, userId);
         if (requests.isEmpty()) {
-            jdbc.update("INSERT INTO manager_access_requests (requesting_user_id, status, reviewed_by_hr_user_id, reviewed_at, reason) VALUES (?, 'APPROVED', ?, UTC_TIMESTAMP(), 'Promoted directly by HR.')",
-                    userId, actorId);
+            int promotedPending = jdbc.update(
+                    "UPDATE manager_access_requests SET status = 'APPROVED', reviewed_by_hr_user_id = ?, reviewed_at = UTC_TIMESTAMP(), review_reason = 'Promoted directly by HR.' WHERE requesting_user_id = ? AND status = 'PENDING'",
+                    actorId, userId);
+            if (promotedPending == 0) {
+                jdbc.update(
+                        "INSERT INTO manager_access_requests (requesting_user_id, status, reviewed_by_hr_user_id, reviewed_at, review_reason) VALUES (?, 'APPROVED', ?, UTC_TIMESTAMP(), 'Promoted directly by HR.')",
+                        userId, actorId);
+            }
         }
 
+        List<String> existingPerms = List.of();
+        try {
+            existingPerms = permissions(userId);
+        } catch (Exception ignored) {}
+
         for (String perm : List.of("VIEW_ASSIGNED_EMPLOYEES", "REVIEW_ASSIGNED_LEAVE", "VIEW_ASSIGNED_ATTENDANCE", "UPDATE_ASSIGNED_EMPLOYEE_PROFILE")) {
-            try {
-                grantPermission(userId, perm, actorId);
-            } catch (Exception ignored) {}
+            if (!existingPerms.contains(perm)) {
+                try {
+                    grantPermission(userId, perm, actorId);
+                } catch (Exception ignored) {}
+            }
         }
     }
 
@@ -272,11 +344,11 @@ public class HrManagementService {
                         if (rawData == null || rawData.isBlank()) return null;
                         byte[] bytes;
                         if (rawData.contains(",")) {
-                            String base64 = rawData.substring(rawData.indexOf(",") + 1);
-                            bytes = java.util.Base64.getDecoder().decode(base64);
+                            String base64 = rawData.substring(rawData.indexOf(",") + 1).trim();
+                            bytes = java.util.Base64.getMimeDecoder().decode(base64);
                         } else {
                             try {
-                                bytes = java.util.Base64.getDecoder().decode(rawData);
+                                bytes = java.util.Base64.getMimeDecoder().decode(rawData.trim());
                             } catch (Exception e) {
                                 bytes = rawData.getBytes(java.nio.charset.StandardCharsets.UTF_8);
                             }
@@ -334,32 +406,8 @@ public class HrManagementService {
     @Transactional
     public void updatePersonalDetails(long targetUserId, String name, String gender, LocalDate dateOfBirth, String residentialAddress, String mobileNumber, long actorId) {
         ensureHr(actorId);
-        user(targetUserId); // Verify user exists
-        if (name == null || name.isBlank() || name.length() > 160) {
-            throw new IllegalArgumentException("Name is invalid.");
-        }
-        if (dateOfBirth != null && (dateOfBirth.isEqual(LocalDate.now()) || dateOfBirth.isAfter(LocalDate.now()))) {
-            throw new IllegalArgumentException("Date of birth must be in the past.");
-        }
-        if (residentialAddress != null && residentialAddress.length() > 500) {
-            throw new IllegalArgumentException("Residential address must be 500 characters or fewer.");
-        }
-        if (mobileNumber != null && !mobileNumber.isBlank()) {
-            if (!mobileNumber.matches("^[+0-9\\s\\-\\(\\)]{7,32}$")) {
-                throw new IllegalArgumentException("Mobile number format is invalid.");
-            }
-        }
-        String cleanGender = normalizeGender(gender);
-
-        jdbc.update(
-                "UPDATE users SET name = ?, gender = ?, date_of_birth = ?, residential_address = ?, mobile_number = ?, updated_at = UTC_TIMESTAMP() WHERE user_id = ?",
-                name.trim(),
-                cleanGender,
-                dateOfBirth != null ? java.sql.Date.valueOf(dateOfBirth) : null,
-                residentialAddress != null && !residentialAddress.isBlank() ? residentialAddress.trim() : null,
-                mobileNumber != null && !mobileNumber.isBlank() ? mobileNumber.trim() : null,
-                targetUserId
-        );
+        throw new org.springframework.security.access.AccessDeniedException(
+                "HR administrators have read-only access to employee personal details and cannot edit them.");
     }
 
     @Transactional
@@ -771,25 +819,27 @@ public class HrManagementService {
     @Transactional
     public void reject(long requestId, long actorId, String reason) {
         ensureHr(actorId);
+        String cleanReason = truncateReason(reason);
         List<Long> requestingUserIds = jdbc.queryForList(
                 "SELECT requesting_user_id FROM manager_access_requests WHERE request_id = ? AND status = 'PENDING'",
                 Long.class, requestId);
         int updated = jdbc.update(
                 "UPDATE manager_access_requests SET status = 'REJECTED', reviewed_by_hr_user_id = ?, reviewed_at = UTC_TIMESTAMP(), review_reason = ? WHERE request_id = ? AND status = 'PENDING' AND requesting_user_id <> ?",
-                actorId, reason, requestId, actorId);
+                actorId, cleanReason, requestId, actorId);
         if (updated == 0) throw new IllegalArgumentException("Request is not pending or cannot be rejected.");
         if (!requestingUserIds.isEmpty()) {
             jdbc.update("UPDATE users SET status = 'REJECTED', reviewed_by_hr_user_id = ?, reviewed_at = UTC_TIMESTAMP(), review_reason = ?, updated_at = UTC_TIMESTAMP() WHERE user_id = ? AND status = 'PENDING_APPROVAL'",
-                    actorId, reason, requestingUserIds.getFirst());
+                    actorId, cleanReason, requestingUserIds.getFirst());
         }
     }
 
     @Transactional
     public void revoke(long userId, long actorId, String reason) {
         ensureHr(actorId);
+        String cleanReason = truncateReason(reason);
         int updated = jdbc.update(
                 "UPDATE manager_access_requests SET status = 'REVOKED', reviewed_by_hr_user_id = ?, reviewed_at = UTC_TIMESTAMP(), review_reason = ? WHERE requesting_user_id = ? AND status = 'APPROVED'",
-                actorId, reason, userId);
+                actorId, cleanReason, userId);
         if (updated == 0) throw new IllegalArgumentException("Active manager access was not found.");
     }
 
@@ -811,12 +861,13 @@ public class HrManagementService {
     @Transactional
     public void revokePermission(long managerId, String permission, long actorId, String reason) {
         ensureHr(actorId);
+        String cleanReason = truncateReason(reason);
         int updated = jdbc.update(
                 "UPDATE manager_permissions SET revoked_at = UTC_TIMESTAMP(), revoked_by_hr_user_id = ?, revoke_reason = ? WHERE manager_user_id = ? AND permission_code = ? AND revoked_at IS NULL",
-                actorId, reason, managerId, permission);
+                actorId, cleanReason, managerId, permission);
         if (updated == 0) throw new IllegalArgumentException("Active permission was not found.");
         jdbc.update("INSERT INTO manager_permission_audit (manager_user_id, permission_code, action, changed_by_hr_user_id, reason) VALUES (?, ?, 'REVOKED', ?, ?)",
-                managerId, permission, actorId, reason);
+                managerId, permission, actorId, cleanReason);
     }
 
     @Transactional
@@ -824,6 +875,7 @@ public class HrManagementService {
         ensureHr(actorId);
         ensureApprovedManager(managerId);
         if (managerId == employeeId) throw new IllegalArgumentException("A manager cannot be assigned to themselves.");
+        user(employeeId); // Ensure target employee exists before inserting FK reference
         try {
             jdbc.update("INSERT INTO manager_employee_assignments (manager_user_id, employee_user_id, assigned_by_hr_user_id) VALUES (?, ?, ?)",
                     managerId, employeeId, actorId);
@@ -837,12 +889,19 @@ public class HrManagementService {
     @Transactional
     public void unassign(long managerId, long employeeId, long actorId, String reason) {
         ensureHr(actorId);
+        String cleanReason = truncateReason(reason);
         int updated = jdbc.update(
                 "UPDATE manager_employee_assignments SET revoked_at = UTC_TIMESTAMP(), revoked_by_hr_user_id = ?, revoke_reason = ? WHERE manager_user_id = ? AND employee_user_id = ? AND revoked_at IS NULL",
-                actorId, reason, managerId, employeeId);
+                actorId, cleanReason, managerId, employeeId);
         if (updated == 0) throw new IllegalArgumentException("Active assignment was not found.");
         jdbc.update("INSERT INTO manager_assignment_audit (manager_user_id, employee_user_id, action, changed_by_hr_user_id, reason) VALUES (?, ?, 'REVOKED', ?, ?)",
-                managerId, employeeId, actorId, reason);
+                managerId, employeeId, actorId, cleanReason);
+    }
+
+    private static String truncateReason(String reason) {
+        if (reason == null) return null;
+        String trimmed = reason.trim();
+        return trimmed.length() > 500 ? trimmed.substring(0, 500) : trimmed;
     }
 
     @Transactional
@@ -985,17 +1044,25 @@ public class HrManagementService {
             jdbc.update("UPDATE employee_correction_requests SET resolved_by_hr_user_id = NULL WHERE resolved_by_hr_user_id = ?", userId);
         } catch (BadSqlGrammarException ignored) {}
 
-        // 4. Delete manager employee assignments and audit logs
-        jdbc.update("DELETE FROM manager_employee_assignments WHERE manager_user_id = ? OR employee_user_id = ?", userId, userId);
-        jdbc.update("DELETE FROM manager_assignment_audit WHERE manager_user_id = ? OR employee_user_id = ?", userId, userId);
+        // 4. Delete manager employee assignments and audit logs (handling all FK references)
+        try {
+            jdbc.update("UPDATE manager_employee_assignments SET revoked_by_hr_user_id = NULL WHERE revoked_by_hr_user_id = ?", userId);
+            jdbc.update("DELETE FROM manager_employee_assignments WHERE manager_user_id = ? OR employee_user_id = ? OR assigned_by_hr_user_id = ?", userId, userId, userId);
+            jdbc.update("DELETE FROM manager_assignment_audit WHERE manager_user_id = ? OR employee_user_id = ? OR changed_by_hr_user_id = ?", userId, userId, userId);
+        } catch (BadSqlGrammarException ignored) {}
 
-        // 5. Delete manager permissions and audit logs
-        jdbc.update("DELETE FROM manager_permissions WHERE manager_user_id = ?", userId);
-        jdbc.update("DELETE FROM manager_permission_audit WHERE manager_user_id = ?", userId);
+        // 5. Delete manager permissions and audit logs (handling all FK references)
+        try {
+            jdbc.update("UPDATE manager_permissions SET revoked_by_hr_user_id = NULL WHERE revoked_by_hr_user_id = ?", userId);
+            jdbc.update("DELETE FROM manager_permissions WHERE manager_user_id = ? OR granted_by_hr_user_id = ?", userId, userId);
+            jdbc.update("DELETE FROM manager_permission_audit WHERE manager_user_id = ? OR changed_by_hr_user_id = ?", userId, userId);
+        } catch (BadSqlGrammarException ignored) {}
 
         // 6. Delete manager access requests (both as requester and clear reviewer)
-        jdbc.update("DELETE FROM manager_access_requests WHERE requesting_user_id = ?", userId);
-        jdbc.update("UPDATE manager_access_requests SET reviewed_by_hr_user_id = NULL WHERE reviewed_by_hr_user_id = ?", userId);
+        try {
+            jdbc.update("DELETE FROM manager_access_requests WHERE requesting_user_id = ?", userId);
+            jdbc.update("UPDATE manager_access_requests SET reviewed_by_hr_user_id = NULL WHERE reviewed_by_hr_user_id = ?", userId);
+        } catch (BadSqlGrammarException ignored) {}
 
         // 7. Delete authentication sessions, OTPs, and login attempts
         jdbc.update("DELETE FROM auth_sessions WHERE user_id = ?", userId);
@@ -1025,16 +1092,30 @@ public class HrManagementService {
     }
 
     public List<ManagerAccessService.AccessRequest> requests() {
-        return jdbc.query("""
-                SELECT r.request_id, r.status, r.submitted_at, r.reviewed_at, r.review_reason,
-                       u.user_id, u.name, u.email, u.employee_id,
-                       hr.user_id, hr.name
-                FROM manager_access_requests r
-                LEFT JOIN users u ON u.user_id = r.requesting_user_id
-                LEFT JOIN users hr ON hr.user_id = r.reviewed_by_hr_user_id
-                ORDER BY r.submitted_at DESC
-                """,
-                (rs, row) -> ManagerAccessService.mapAccessRequest(rs));
+        try {
+            return jdbc.query("""
+                    SELECT r.request_id, r.status, r.submitted_at, r.reviewed_at, r.review_reason,
+                           u.user_id, u.name, u.email, u.employee_id,
+                           hr.user_id, hr.name,
+                           u.job_role, u.age, u.gender, u.resume_file_name
+                    FROM manager_access_requests r
+                    LEFT JOIN users u ON u.user_id = r.requesting_user_id
+                    LEFT JOIN users hr ON hr.user_id = r.reviewed_by_hr_user_id
+                    ORDER BY r.submitted_at DESC
+                    """,
+                    (rs, row) -> ManagerAccessService.mapAccessRequest(rs));
+        } catch (BadSqlGrammarException ex) {
+            return jdbc.query("""
+                    SELECT r.request_id, r.status, r.submitted_at, r.reviewed_at, r.review_reason,
+                           u.user_id, u.name, u.email, u.employee_id,
+                           hr.user_id, hr.name
+                    FROM manager_access_requests r
+                    LEFT JOIN users u ON u.user_id = r.requesting_user_id
+                    LEFT JOIN users hr ON hr.user_id = r.reviewed_by_hr_user_id
+                    ORDER BY r.submitted_at DESC
+                    """,
+                    (rs, row) -> ManagerAccessService.mapAccessRequest(rs));
+        }
     }
 
     public List<ManagerAccessService.EmployeeView> assignments(long managerId) {
@@ -1086,8 +1167,22 @@ public class HrManagementService {
                 && msg.toLowerCase().contains(tableName.toLowerCase());
     }
 
-    public record UserView(long id, String name, String email, String role, String status, String employeeId) {}
-    public record ManagerSummaryView(long id, String name, String email, String role, String status, String employeeId, int assignedCount, List<String> permissions) {}
+    public record UserView(
+            long id, String name, String email, String role, String status, String employeeId,
+            String firstName, String lastName, String jobRole, Integer age, String gender, String resumeFileName) {
+        public UserView(long id, String name, String email, String role, String status, String employeeId) {
+            this(id, name, email, role, status, employeeId, null, null, null, null, null, null);
+        }
+    }
+    public record ManagerSummaryView(
+            long id, String name, String email, String role, String status, String employeeId,
+            int assignedCount, List<String> permissions,
+            String firstName, String lastName, String jobRole, Integer age, String gender, String resumeFileName) {
+        public ManagerSummaryView(long id, String name, String email, String role, String status, String employeeId,
+                int assignedCount, List<String> permissions) {
+            this(id, name, email, role, status, employeeId, assignedCount, permissions, null, null, null, null, null, null);
+        }
+    }
     public record RegistrationView(
             long id, String name, String email, String role, String status, Instant createdAt, Instant emailVerifiedAt,
             Long reviewedByHrUserId, String reviewerName, Instant reviewedAt, String reviewReason,

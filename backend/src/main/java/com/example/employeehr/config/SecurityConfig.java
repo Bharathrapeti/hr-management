@@ -71,11 +71,11 @@ public class SecurityConfig {
                                 "/api/auth/login", "/api/auth/logout", "/api/auth/password/**",
                                 "/api/auth/invitation/activate",
                                 "/actuator/health").permitAll()
-                        .requestMatchers("/api/auth/me").authenticated()
+                        .requestMatchers("/api/auth/me", "/api/auth/users/*/resume", "/api/auth/users/*/resume-info").authenticated()
                         .requestMatchers("/api/hr/**").hasRole("HR_ADMIN")
                         .requestMatchers("/api/manager-access/requests").hasRole("EMPLOYEE")
                         .requestMatchers("/api/manager/employees/**", "/api/manager/pending-registrations/**").hasRole("MANAGER")
-                        .requestMatchers("/api/manager-access/me", "/api/employee/me", "/api/employee/personal-details", "/api/employee/correction-requests/**", "/api/employee/account/**").authenticated()
+                        .requestMatchers("/api/manager-access/me", "/api/employee/me", "/api/employee/personal-details", "/api/employee/resume", "/api/employee/correction-requests/**", "/api/employee/account/**").authenticated()
                         .anyRequest().authenticated())
                 .exceptionHandling(exceptions -> exceptions
                         .authenticationEntryPoint(authenticationEntryPoint())

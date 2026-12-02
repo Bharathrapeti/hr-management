@@ -79,196 +79,39 @@ class PersonalDetailsAndManagerApprovalTest {
     }
 
     @Test
-    void updatePersonalDetailsByHrSucceeds() {
+    void updatePersonalDetailsByHrIsRejectedReadOnly() {
         mockHrUser(1L, true);
-        when(jdbc.query(contains("SELECT user_id, name, email, role, status, employee_id FROM users WHERE user_id = ?"),
-                any(RowMapper.class), eq(10L)))
-                .thenReturn(List.of(new HrManagementService.UserView(10L, "Maya Chen", "maya@example.com", "EMPLOYEE", "ACTIVE", "EMP-1042")));
-
         LocalDate dob = LocalDate.of(1996, 5, 15);
-        hrService.updatePersonalDetails(10L, "Maya Chen Updated", "FEMALE", dob, "456 High Street", "+44 7700 900123", 1L);
 
-        verify(jdbc).update(contains("UPDATE users SET name = ?, gender = ?, date_of_birth = ?, residential_address = ?, mobile_number = ?"),
-                eq("Maya Chen Updated"), eq("FEMALE"), eq(java.sql.Date.valueOf(dob)), eq("456 High Street"), eq("+44 7700 900123"), eq(10L));
-    }
-
-    @Test
-    void updatePersonalDetailsNormalizesMale() {
-        mockHrUser(1L, true);
-        when(jdbc.query(contains("SELECT user_id, name, email, role, status, employee_id FROM users WHERE user_id = ?"),
-                any(RowMapper.class), eq(10L)))
-                .thenReturn(List.of(new HrManagementService.UserView(10L, "Emp", "emp@example.com", "EMPLOYEE", "ACTIVE", "EMP-10")));
-
-        LocalDate dob = LocalDate.of(1995, 3, 20);
-        hrService.updatePersonalDetails(10L, "Emp", "Male", dob, "Address", "+1234567890", 1L);
-        verify(jdbc).update(contains("UPDATE users SET name = ?, gender = ?"),
-                eq("Emp"), eq("MALE"), eq(java.sql.Date.valueOf(dob)), eq("Address"), eq("+1234567890"), eq(10L));
-    }
-
-    @Test
-    void updatePersonalDetailsNormalizesFemale() {
-        mockHrUser(1L, true);
-        when(jdbc.query(contains("SELECT user_id, name, email, role, status, employee_id FROM users WHERE user_id = ?"),
-                any(RowMapper.class), eq(10L)))
-                .thenReturn(List.of(new HrManagementService.UserView(10L, "Emp", "emp@example.com", "EMPLOYEE", "ACTIVE", "EMP-10")));
-
-        LocalDate dob = LocalDate.of(1995, 3, 20);
-        hrService.updatePersonalDetails(10L, "Emp", "Female", dob, "Address", "+1234567890", 1L);
-        verify(jdbc).update(contains("UPDATE users SET name = ?, gender = ?"),
-                eq("Emp"), eq("FEMALE"), eq(java.sql.Date.valueOf(dob)), eq("Address"), eq("+1234567890"), eq(10L));
-    }
-
-    @Test
-    void updatePersonalDetailsNormalizesNonBinaryWithHyphen() {
-        mockHrUser(1L, true);
-        when(jdbc.query(contains("SELECT user_id, name, email, role, status, employee_id FROM users WHERE user_id = ?"),
-                any(RowMapper.class), eq(10L)))
-                .thenReturn(List.of(new HrManagementService.UserView(10L, "Emp", "emp@example.com", "EMPLOYEE", "ACTIVE", "EMP-10")));
-
-        LocalDate dob = LocalDate.of(1995, 3, 20);
-        hrService.updatePersonalDetails(10L, "Emp", "Non-binary", dob, "Address", "+1234567890", 1L);
-        verify(jdbc).update(contains("UPDATE users SET name = ?, gender = ?"),
-                eq("Emp"), eq("NON_BINARY"), eq(java.sql.Date.valueOf(dob)), eq("Address"), eq("+1234567890"), eq(10L));
-    }
-
-    @Test
-    void updatePersonalDetailsNormalizesNonBinaryWithUnderscoreAndLowercase() {
-        mockHrUser(1L, true);
-        when(jdbc.query(contains("SELECT user_id, name, email, role, status, employee_id FROM users WHERE user_id = ?"),
-                any(RowMapper.class), eq(10L)))
-                .thenReturn(List.of(new HrManagementService.UserView(10L, "Emp", "emp@example.com", "EMPLOYEE", "ACTIVE", "EMP-10")));
-
-        LocalDate dob = LocalDate.of(1995, 3, 20);
-        hrService.updatePersonalDetails(10L, "Emp", "  non_binary  ", dob, "Address", "+1234567890", 1L);
-        verify(jdbc).update(contains("UPDATE users SET name = ?, gender = ?"),
-                eq("Emp"), eq("NON_BINARY"), eq(java.sql.Date.valueOf(dob)), eq("Address"), eq("+1234567890"), eq(10L));
-    }
-
-    @Test
-    void updatePersonalDetailsNormalizesPreferNotToSayWithSpaces() {
-        mockHrUser(1L, true);
-        when(jdbc.query(contains("SELECT user_id, name, email, role, status, employee_id FROM users WHERE user_id = ?"),
-                any(RowMapper.class), eq(10L)))
-                .thenReturn(List.of(new HrManagementService.UserView(10L, "Emp", "emp@example.com", "EMPLOYEE", "ACTIVE", "EMP-10")));
-
-        LocalDate dob = LocalDate.of(1995, 3, 20);
-        hrService.updatePersonalDetails(10L, "Emp", "Prefer not to say", dob, "Address", "+1234567890", 1L);
-        verify(jdbc).update(contains("UPDATE users SET name = ?, gender = ?"),
-                eq("Emp"), eq("PREFER_NOT_TO_SAY"), eq(java.sql.Date.valueOf(dob)), eq("Address"), eq("+1234567890"), eq(10L));
-    }
-
-    @Test
-    void updatePersonalDetailsNormalizesPreferNotToSayWithUnderscoresAndCase() {
-        mockHrUser(1L, true);
-        when(jdbc.query(contains("SELECT user_id, name, email, role, status, employee_id FROM users WHERE user_id = ?"),
-                any(RowMapper.class), eq(10L)))
-                .thenReturn(List.of(new HrManagementService.UserView(10L, "Emp", "emp@example.com", "EMPLOYEE", "ACTIVE", "EMP-10")));
-
-        LocalDate dob = LocalDate.of(1995, 3, 20);
-        hrService.updatePersonalDetails(10L, "Emp", "prefer_not_to_say", dob, "Address", "+1234567890", 1L);
-        verify(jdbc).update(contains("UPDATE users SET name = ?, gender = ?"),
-                eq("Emp"), eq("PREFER_NOT_TO_SAY"), eq(java.sql.Date.valueOf(dob)), eq("Address"), eq("+1234567890"), eq(10L));
-    }
-
-    @Test
-    void updatePersonalDetailsNormalizesOther() {
-        mockHrUser(1L, true);
-        when(jdbc.query(contains("SELECT user_id, name, email, role, status, employee_id FROM users WHERE user_id = ?"),
-                any(RowMapper.class), eq(10L)))
-                .thenReturn(List.of(new HrManagementService.UserView(10L, "Emp", "emp@example.com", "EMPLOYEE", "ACTIVE", "EMP-10")));
-
-        LocalDate dob = LocalDate.of(1995, 3, 20);
-        hrService.updatePersonalDetails(10L, "Emp", "Other", dob, "Address", "+1234567890", 1L);
-        verify(jdbc).update(contains("UPDATE users SET name = ?, gender = ?"),
-                eq("Emp"), eq("OTHER"), eq(java.sql.Date.valueOf(dob)), eq("Address"), eq("+1234567890"), eq(10L));
-    }
-
-    @Test
-    void updatePersonalDetailsNormalizesPreCanonicalTokens() {
-        mockHrUser(1L, true);
-        when(jdbc.query(contains("SELECT user_id, name, email, role, status, employee_id FROM users WHERE user_id = ?"),
-                any(RowMapper.class), eq(10L)))
-                .thenReturn(List.of(new HrManagementService.UserView(10L, "Emp", "emp@example.com", "EMPLOYEE", "ACTIVE", "EMP-10")));
-
-        LocalDate dob = LocalDate.of(1995, 3, 20);
-        hrService.updatePersonalDetails(10L, "Emp", "NON_BINARY", dob, "Address", "+1234567890", 1L);
-        verify(jdbc).update(contains("UPDATE users SET name = ?, gender = ?"),
-                eq("Emp"), eq("NON_BINARY"), eq(java.sql.Date.valueOf(dob)), eq("Address"), eq("+1234567890"), eq(10L));
-    }
-
-    @Test
-    void updatePersonalDetailsAllowsNullGender() {
-        mockHrUser(1L, true);
-        when(jdbc.query(contains("SELECT user_id, name, email, role, status, employee_id FROM users WHERE user_id = ?"),
-                any(RowMapper.class), eq(10L)))
-                .thenReturn(List.of(new HrManagementService.UserView(10L, "Emp", "emp@example.com", "EMPLOYEE", "ACTIVE", "EMP-10")));
-
-        LocalDate dob = LocalDate.of(1995, 3, 20);
-        hrService.updatePersonalDetails(10L, "Emp", null, dob, "Address", "+1234567890", 1L);
-        verify(jdbc).update(contains("UPDATE users SET name = ?, gender = ?"),
-                eq("Emp"), eq((String) null), eq(java.sql.Date.valueOf(dob)), eq("Address"), eq("+1234567890"), eq(10L));
-    }
-
-    @Test
-    void updatePersonalDetailsAllowsBlankGender() {
-        mockHrUser(1L, true);
-        when(jdbc.query(contains("SELECT user_id, name, email, role, status, employee_id FROM users WHERE user_id = ?"),
-                any(RowMapper.class), eq(10L)))
-                .thenReturn(List.of(new HrManagementService.UserView(10L, "Emp", "emp@example.com", "EMPLOYEE", "ACTIVE", "EMP-10")));
-
-        LocalDate dob = LocalDate.of(1995, 3, 20);
-        hrService.updatePersonalDetails(10L, "Emp", "   ", dob, "Address", "+1234567890", 1L);
-        verify(jdbc).update(contains("UPDATE users SET name = ?, gender = ?"),
-                eq("Emp"), eq((String) null), eq(java.sql.Date.valueOf(dob)), eq("Address"), eq("+1234567890"), eq(10L));
-    }
-
-    @Test
-    void updatePersonalDetailsRejectsInvalidGenderValues() {
-        mockHrUser(1L, true);
-        when(jdbc.query(contains("SELECT user_id, name, email, role, status, employee_id FROM users WHERE user_id = ?"),
-                any(RowMapper.class), eq(10L)))
-                .thenReturn(List.of(new HrManagementService.UserView(10L, "Emp", "emp@example.com", "EMPLOYEE", "ACTIVE", "EMP-10")));
-
-        LocalDate dob = LocalDate.of(1995, 3, 20);
-
-        assertThatThrownBy(() -> hrService.updatePersonalDetails(10L, "Emp", "unknown", dob, "Address", "+1234567890", 1L))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessage("Gender value is invalid.");
-
-        assertThatThrownBy(() -> hrService.updatePersonalDetails(10L, "Emp", "123", dob, "Address", "+1234567890", 1L))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessage("Gender value is invalid.");
-
-        assertThatThrownBy(() -> hrService.updatePersonalDetails(10L, "Emp", "MALE_EXTRA", dob, "Address", "+1234567890", 1L))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessage("Gender value is invalid.");
+        assertThatThrownBy(() -> hrService.updatePersonalDetails(10L, "Maya Chen Updated", "FEMALE", dob, "456 High Street", "+44 7700 900123", 1L))
+                .isInstanceOf(AccessDeniedException.class)
+                .hasMessageContaining("read-only access");
 
         verify(jdbc, never()).update(contains("UPDATE users SET name = ?, gender = ?"), any(), any(), any(), any(), any(), any());
     }
 
     @Test
-    void updatePersonalDetailsRejectsFutureDateOfBirth() {
-        mockHrUser(1L, true);
-        when(jdbc.query(contains("SELECT user_id, name, email, role, status, employee_id FROM users WHERE user_id = ?"),
-                any(RowMapper.class), eq(10L)))
-                .thenReturn(List.of(new HrManagementService.UserView(10L, "Maya Chen", "maya@example.com", "EMPLOYEE", "ACTIVE", "EMP-1042")));
+    void normalizeGenderHandlesAllValidAndInvalidValues() {
+        assertThat(HrManagementService.normalizeGender("Male")).isEqualTo("MALE");
+        assertThat(HrManagementService.normalizeGender("Female")).isEqualTo("FEMALE");
+        assertThat(HrManagementService.normalizeGender("Non-binary")).isEqualTo("NON_BINARY");
+        assertThat(HrManagementService.normalizeGender("  non_binary  ")).isEqualTo("NON_BINARY");
+        assertThat(HrManagementService.normalizeGender("Prefer not to say")).isEqualTo("PREFER_NOT_TO_SAY");
+        assertThat(HrManagementService.normalizeGender("prefer_not_to_say")).isEqualTo("PREFER_NOT_TO_SAY");
+        assertThat(HrManagementService.normalizeGender("Other")).isEqualTo("OTHER");
+        assertThat(HrManagementService.normalizeGender("NON_BINARY")).isEqualTo("NON_BINARY");
+        assertThat(HrManagementService.normalizeGender(null)).isNull();
+        assertThat(HrManagementService.normalizeGender("   ")).isNull();
 
-        LocalDate futureDob = LocalDate.now().plusDays(1);
-        assertThatThrownBy(() -> hrService.updatePersonalDetails(10L, "Maya Chen", "FEMALE", futureDob, "Address", "+123456789", 1L))
+        assertThatThrownBy(() -> HrManagementService.normalizeGender("unknown"))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessage("Date of birth must be in the past.");
-    }
-
-    @Test
-    void updatePersonalDetailsRejectsInvalidMobileNumber() {
-        mockHrUser(1L, true);
-        when(jdbc.query(contains("SELECT user_id, name, email, role, status, employee_id FROM users WHERE user_id = ?"),
-                any(RowMapper.class), eq(10L)))
-                .thenReturn(List.of(new HrManagementService.UserView(10L, "Maya Chen", "maya@example.com", "EMPLOYEE", "ACTIVE", "EMP-1042")));
-
-        assertThatThrownBy(() -> hrService.updatePersonalDetails(10L, "Maya Chen", "FEMALE", LocalDate.of(1990, 1, 1), "Address", "invalid-phone!", 1L))
+                .hasMessage("Gender value is invalid.");
+        assertThatThrownBy(() -> HrManagementService.normalizeGender("123"))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessage("Mobile number format is invalid.");
+                .hasMessage("Gender value is invalid.");
+        assertThatThrownBy(() -> HrManagementService.normalizeGender("MALE_EXTRA"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("Gender value is invalid.");
     }
 
     @Test
@@ -451,7 +294,7 @@ class PersonalDetailsAndManagerApprovalTest {
         verify(jdbc).update(contains("DELETE FROM auth_otps WHERE user_id = ?"), eq(50L));
         verify(jdbc).update(contains("DELETE FROM auth_otp_requests WHERE user_id = ?"), eq(50L));
         verify(jdbc).update(contains("DELETE FROM auth_login_attempts WHERE email = ?"), eq("employee@example.com"));
-        verify(jdbc).update(contains("DELETE FROM manager_employee_assignments WHERE manager_user_id = ? OR employee_user_id = ?"), eq(50L), eq(50L));
+        verify(jdbc).update(contains("DELETE FROM manager_employee_assignments WHERE manager_user_id = ? OR employee_user_id = ? OR assigned_by_hr_user_id = ?"), eq(50L), eq(50L), eq(50L));
         verify(jdbc).update(contains("DELETE FROM users WHERE user_id = ?"), eq(50L));
     }
 
@@ -486,7 +329,7 @@ class PersonalDetailsAndManagerApprovalTest {
         hrService.deleteUserByHr(60L, 1L, "Delete");
 
         verify(jdbc).update(contains("UPDATE users SET assigned_manager_user_id = NULL WHERE assigned_manager_user_id = ?"), eq(60L));
-        verify(jdbc).update(contains("DELETE FROM manager_permissions WHERE manager_user_id = ?"), eq(60L));
+        verify(jdbc).update(contains("DELETE FROM manager_permissions WHERE manager_user_id = ? OR granted_by_hr_user_id = ?"), eq(60L), eq(60L));
         verify(jdbc).update(contains("DELETE FROM manager_access_requests WHERE requesting_user_id = ?"), eq(60L));
         verify(jdbc).update(contains("DELETE FROM users WHERE user_id = ?"), eq(60L));
     }
@@ -585,6 +428,74 @@ class PersonalDetailsAndManagerApprovalTest {
 
         hrService.createOrPromoteManager("Elena Rostova", "elena.rostova@northstar.edu", "Operations", 1L);
 
-        verify(jdbc).update(contains("INSERT INTO manager_access_requests"), eq(80L), eq(1L));
+        verify(jdbc).update(org.mockito.ArgumentMatchers.argThat((String sql) ->
+                sql != null && sql.contains("INSERT INTO manager_access_requests") && sql.contains("review_reason")),
+                eq(80L), eq(1L));
+    }
+
+    @Test
+    void getUserResumeDecodesBase64DataUrl() {
+        when(jdbc.query(contains("SELECT user_id FROM users WHERE user_id = ?"), any(RowMapper.class), eq(55L)))
+                .thenReturn(List.of(55L));
+        when(jdbc.query(contains("SELECT resume_file_name, resume_content_type, resume_data FROM users WHERE user_id = ?"),
+                any(RowMapper.class), eq(55L)))
+                .thenAnswer(inv -> {
+                    RowMapper<?> mapper = inv.getArgument(1);
+                    java.sql.ResultSet rs = mock(java.sql.ResultSet.class);
+                    when(rs.getString(1)).thenReturn("alex_resume.pdf");
+                    when(rs.getString(2)).thenReturn("application/pdf");
+                    when(rs.getString(3)).thenReturn("data:application/pdf;base64,JVBERi0=");
+                    return List.of(mapper.mapRow(rs, 1));
+                });
+
+        HrManagementService.UserResume resume = hrService.getUserResume("55");
+        assertThat(resume).isNotNull();
+        assertThat(resume.fileName()).isEqualTo("alex_resume.pdf");
+        assertThat(resume.contentType()).isEqualTo("application/pdf");
+        assertThat(new String(resume.data())).isEqualTo("%PDF-");
+    }
+
+    @Test
+    void usersIncludesJobRoleAndResumeFileName() {
+        when(jdbc.query(contains("job_role, age, gender, resume_file_name FROM users"), any(RowMapper.class)))
+                .thenAnswer(inv -> {
+                    RowMapper<?> mapper = inv.getArgument(1);
+                    java.sql.ResultSet rs = mock(java.sql.ResultSet.class);
+                    when(rs.getLong(1)).thenReturn(88L);
+                    when(rs.getString(2)).thenReturn("Sam Rivera");
+                    when(rs.getString(3)).thenReturn("sam@northstar.edu");
+                    when(rs.getString(4)).thenReturn("EMPLOYEE");
+                    when(rs.getString(5)).thenReturn("ACTIVE");
+                    when(rs.getString(6)).thenReturn("EMP-1088");
+                    when(rs.getString(7)).thenReturn("Sam");
+                    when(rs.getString(8)).thenReturn("Rivera");
+                    when(rs.getString(9)).thenReturn("Backend Engineer");
+                    when(rs.getObject(10)).thenReturn(27);
+                    when(rs.getInt(10)).thenReturn(27);
+                    when(rs.getString(11)).thenReturn("MALE");
+                    when(rs.getString(12)).thenReturn("sam_cv.pdf");
+                    return List.of(mapper.mapRow(rs, 1));
+                });
+
+        List<HrManagementService.UserView> users = hrService.users();
+        assertThat(users).hasSize(1);
+        assertThat(users.getFirst().jobRole()).isEqualTo("Backend Engineer");
+        assertThat(users.getFirst().resumeFileName()).isEqualTo("sam_cv.pdf");
+    }
+
+    @Test
+    void assignThrowsWhenTargetEmployeeNotFound() {
+        mockHrUser(1L, true);
+        when(jdbc.queryForObject(contains("FROM manager_access_requests r JOIN users u"),
+                eq(Integer.class), eq(40L)))
+                .thenReturn(1);
+        when(jdbc.query(contains("FROM users WHERE user_id = ?"), any(RowMapper.class), eq(999L)))
+                .thenReturn(List.of());
+
+        assertThatThrownBy(() -> hrService.assign(40L, 999L, 1L))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("User not found.");
+
+        verify(jdbc, never()).update(contains("INSERT INTO manager_employee_assignments"), any(), any(), any());
     }
 }

@@ -102,12 +102,41 @@ public class AuthService {
             }
         }
 
+        String cleanName = truncate(name != null ? name.trim() : "", 160);
+        String cleanFirst = truncate(firstName != null && !firstName.isBlank() ? firstName.trim() : null, 80);
+        String cleanLast = truncate(lastName != null && !lastName.isBlank() ? lastName.trim() : null, 80);
+        String cleanRole = truncate(jobRole != null && !jobRole.isBlank() ? jobRole.trim() : (isManager ? "Manager" : "Employee"), 120);
+        String cleanResumeName = truncate(resumeFileName != null && !resumeFileName.isBlank() ? resumeFileName.trim() : null, 255);
+        String cleanResumeType = truncate(resumeContentType != null && !resumeContentType.isBlank() ? resumeContentType.trim() : null, 100);
+        String reviewReason = isManager ? "MANAGER_REGISTRATION" : null;
+        String encodedPass = passwordEncoder.encode(password);
+        final String finalGender = normalizedGender;
+
         var existing = jdbc.query("SELECT user_id, name, status FROM users WHERE email = ?",
                 (rs, row) -> new ExistingUser(rs.getLong(1), rs.getString(2), rs.getString(3)), normalizedEmail);
         if (!existing.isEmpty()) {
             ExistingUser user = existing.getFirst();
             if ("INACTIVE".equals(user.status())) {
-                otpService.issue(user.id(), normalizedEmail, "SIGNUP", user.name());
+                try {
+                    jdbc.update("""
+                                UPDATE users
+                                SET name = ?, first_name = ?, last_name = ?, password_hash = ?, review_reason = ?,
+                                    job_role = ?, age = ?, gender = ?,
+                                    resume_file_name = COALESCE(?, resume_file_name),
+                                    resume_content_type = COALESCE(?, resume_content_type),
+                                    resume_file_size = COALESCE(?, resume_file_size),
+                                    resume_data = COALESCE(?, resume_data),
+                                    updated_at = UTC_TIMESTAMP()
+                                WHERE user_id = ? AND status = 'INACTIVE'
+                                """,
+                            cleanName, cleanFirst, cleanLast, encodedPass, reviewReason,
+                            cleanRole, age, finalGender,
+                            cleanResumeName, cleanResumeType, resumeFileSize, resumeData,
+                            user.id());
+                } catch (Exception ignored) {
+                    // Preserve OTP resend flow on legacy schemas
+                }
+                otpService.issue(user.id(), normalizedEmail, "SIGNUP", !cleanName.isBlank() ? cleanName : user.name());
                 return;
             }
             if ("PENDING_APPROVAL".equals(user.status())) {
@@ -118,12 +147,6 @@ public class AuthService {
 
         try {
             KeyHolder keyHolder = new GeneratedKeyHolder();
-            String reviewReason = isManager ? "MANAGER_REGISTRATION" : null;
-            String encodedPass = passwordEncoder.encode(password);
-            String cleanFirst = firstName != null && !firstName.isBlank() ? firstName.trim() : null;
-            String cleanLast = lastName != null && !lastName.isBlank() ? lastName.trim() : null;
-            String cleanRole = jobRole != null && !jobRole.isBlank() ? jobRole.trim() : (isManager ? "Manager" : "Employee");
-            final String finalGender = normalizedGender;
 
             try {
                 // Attempt insertion with all profile columns (V1 + V3 + V4 + V5)
@@ -135,7 +158,7 @@ public class AuthService {
                             VALUES (?, ?, ?, ?, ?, 'EMPLOYEE', 'INACTIVE', ?, ?, ?, ?, ?, ?, ?, ?)
                             """,
                             java.sql.Statement.RETURN_GENERATED_KEYS);
-                    statement.setString(1, name.trim());
+                    statement.setString(1, cleanName);
                     statement.setString(2, cleanFirst);
                     statement.setString(3, cleanLast);
                     statement.setString(4, normalizedEmail);
@@ -144,8 +167,8 @@ public class AuthService {
                     statement.setString(7, cleanRole);
                     if (age != null) statement.setInt(8, age); else statement.setNull(8, java.sql.Types.INTEGER);
                     statement.setString(9, finalGender);
-                    statement.setString(10, resumeFileName);
-                    statement.setString(11, resumeContentType);
+                    statement.setString(10, cleanResumeName);
+                    statement.setString(11, cleanResumeType);
                     if (resumeFileSize != null) statement.setLong(12, resumeFileSize); else statement.setNull(12, java.sql.Types.BIGINT);
                     statement.setString(13, resumeData);
                     return statement;
@@ -157,7 +180,7 @@ public class AuthService {
                         var statement = connection.prepareStatement(
                                 "INSERT INTO users (name, email, password_hash, role, status, review_reason) VALUES (?, ?, ?, 'EMPLOYEE', 'INACTIVE', ?)",
                                 java.sql.Statement.RETURN_GENERATED_KEYS);
-                        statement.setString(1, name.trim());
+                        statement.setString(1, cleanName);
                         statement.setString(2, normalizedEmail);
                         statement.setString(3, encodedPass);
                         statement.setString(4, reviewReason);
@@ -168,7 +191,7 @@ public class AuthService {
                         var statement = connection.prepareStatement(
                                 "INSERT INTO users (name, email, password_hash, role, status) VALUES (?, ?, ?, 'EMPLOYEE', 'INACTIVE')",
                                 java.sql.Statement.RETURN_GENERATED_KEYS);
-                        statement.setString(1, name.trim());
+                        statement.setString(1, cleanName);
                         statement.setString(2, normalizedEmail);
                         statement.setString(3, encodedPass);
                         return statement;
@@ -179,7 +202,7 @@ public class AuthService {
             Number key = keyHolder.getKey();
             if (key == null) throw new IllegalStateException("Unable to create user.");
             long userId = key.longValue();
-            otpService.issue(userId, normalizedEmail, "SIGNUP", name.trim());
+            otpService.issue(userId, normalizedEmail, "SIGNUP", cleanName);
         } catch (DuplicateKeyException exception) {
             throw new IllegalArgumentException("An account with that email already exists.");
         }
@@ -275,9 +298,14 @@ public class AuthService {
         boolean managerOnly = isManagerOnlyAccount(user.id());
         String effectiveRole = managerOnly ? "MANAGER" : user.role();
         var roles = managerOnly ? List.of("MANAGER") : manager ? List.of(user.role(), "MANAGER") : List.of(user.role());
-        var permissions = manager ? jdbc.queryForList(
-                "SELECT permission_code FROM manager_permissions WHERE manager_user_id = ? AND revoked_at IS NULL ORDER BY permission_code",
-                String.class, user.id()) : List.<String>of();
+        var permissions = List.<String>of();
+        if (manager) {
+            try {
+                permissions = jdbc.queryForList(
+                        "SELECT permission_code FROM manager_permissions WHERE manager_user_id = ? AND revoked_at IS NULL ORDER BY permission_code",
+                        String.class, user.id());
+            } catch (Exception ignored) {}
+        }
         String employeeId = null;
         if (!managerOnly) {
             try {
@@ -344,10 +372,14 @@ public class AuthService {
     }
 
     private boolean isApprovedManager(long userId) {
-        Integer count = jdbc.queryForObject(
-                "SELECT COUNT(*) FROM manager_access_requests WHERE requesting_user_id = ? AND status = 'APPROVED'",
-                Integer.class, userId);
-        return count != null && count > 0;
+        try {
+            Integer count = jdbc.queryForObject(
+                    "SELECT COUNT(*) FROM manager_access_requests WHERE requesting_user_id = ? AND status = 'APPROVED'",
+                    Integer.class, userId);
+            return count != null && count > 0;
+        } catch (Exception ignored) {
+            return false;
+        }
     }
 
     @Transactional
@@ -441,11 +473,11 @@ public class AuthService {
                         if (rawData == null || rawData.isBlank()) return null;
                         byte[] bytes;
                         if (rawData.contains(",")) {
-                            String base64 = rawData.substring(rawData.indexOf(",") + 1);
-                            bytes = Base64.getDecoder().decode(base64);
+                            String base64 = rawData.substring(rawData.indexOf(",") + 1).trim();
+                            bytes = Base64.getMimeDecoder().decode(base64);
                         } else {
                             try {
-                                bytes = Base64.getDecoder().decode(rawData);
+                                bytes = Base64.getMimeDecoder().decode(rawData.trim());
                             } catch (Exception e) {
                                 bytes = rawData.getBytes(java.nio.charset.StandardCharsets.UTF_8);
                             }
@@ -456,6 +488,11 @@ public class AuthService {
         } catch (Exception ex) {
             return null;
         }
+    }
+
+    private static String truncate(String value, int maxLen) {
+        if (value == null) return null;
+        return value.length() > maxLen ? value.substring(0, maxLen) : value;
     }
 
     public AuthController.ResumeInfo getUserResumeInfo(long userId) {

@@ -63,9 +63,11 @@ type Department = { id: string; name: string; employeeCount: number };
 type DemoAccount = { email: string; password: string; role: Role };
 
 type PersonalDetails = {
-  id: number;
+  userId?: number;
+  id?: number;
   employeeId?: string | null;
-  fullName: string;
+  name?: string;
+  fullName?: string;
   email: string;
   gender: string | null;
   dateOfBirth: string | null;
@@ -110,6 +112,12 @@ type BackendUser = {
   role: string;
   status: string;
   employeeId?: string | null;
+  firstName?: string | null;
+  lastName?: string | null;
+  jobRole?: string | null;
+  age?: number | null;
+  gender?: string | null;
+  resumeFileName?: string | null;
 };
 
 type ManagerSummary = {
@@ -122,6 +130,12 @@ type ManagerSummary = {
   status: Status;
   assignedCount: number;
   permissions: string[];
+  firstName?: string | null;
+  lastName?: string | null;
+  jobRole?: string | null;
+  age?: number | null;
+  gender?: string | null;
+  resumeFileName?: string | null;
 };
 
 function computeAge(dobStr: string | null | undefined): number | null {
@@ -483,6 +497,41 @@ function getUserPhoto(user?: { email?: string; id?: string | number; employeeId?
     return all[user.name.toLowerCase().trim()].photo;
   }
   return null;
+}
+
+async function fetchResumeAttachment(endpoint: string, fallbackName?: string | null): Promise<LeaveAttachment> {
+  const response = await fetch(`${authBaseUrl}${endpoint}`, {
+    method: 'GET',
+    credentials: 'include',
+  });
+  if (!response.ok) {
+    if (response.status === 404) {
+      throw new Error('No resume document was found for this account.');
+    }
+    if (response.status === 401 || response.status === 403) {
+      throw new Error('You are not authorized to view this resume.');
+    }
+    throw new Error('Unable to load resume document.');
+  }
+  const blob = await response.blob();
+  const disposition = response.headers.get('Content-Disposition') || '';
+  const match = /filename="?([^";]+)"?/i.exec(disposition);
+  const name = match?.[1] || fallbackName || 'resume.pdf';
+  const type = response.headers.get('Content-Type') || blob.type || 'application/pdf';
+  const dataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result as string);
+    reader.onerror = () => reject(new Error('Failed to read resume file.'));
+    reader.readAsDataURL(blob);
+  });
+  return {
+    id: `resume-${Date.now()}`,
+    name,
+    size: blob.size,
+    type,
+    dataUrl,
+    uploadedAt: new Date().toISOString(),
+  };
 }
 
 function DocumentViewerModal({
@@ -2467,8 +2516,10 @@ function EmployeeProfile({ role, employees, setEmployees, currentUser }: { role?
   const [addEmailOpen, setAddEmailOpen] = useState(false);
   const [newEmailInput, setNewEmailInput] = useState('');
 
-  // Photo modal
+  // Photo modal & resume viewer modal
   const [showPhotoModal, setShowPhotoModal] = useState(false);
+  const [viewingResume, setViewingResume] = useState<LeaveAttachment | null>(null);
+  const [loadingResume, setLoadingResume] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const loadData = async () => {
@@ -2477,17 +2528,23 @@ function EmployeeProfile({ role, employees, setEmployees, currentUser }: { role?
       setDetails(data);
     } catch {
       setDetails({
+        userId: currentUser?.id || 1,
         id: currentUser?.id || 1,
         employeeId: currentUser?.employeeId || currentEmployee?.id || null,
+        name: currentUser?.name || currentEmployee?.name || fallbackName,
         fullName: currentUser?.name || currentEmployee?.name || fallbackName,
         email: currentUser?.email || currentEmployee?.email || userIdentifier,
-        gender: null,
+        gender: currentUser?.gender || null,
         dateOfBirth: null,
-        age: null,
+        age: currentUser?.age || null,
         residentialAddress: null,
         mobileNumber: currentEmployee?.phone && currentEmployee.phone !== '—' ? currentEmployee.phone : null,
         role: isHr ? 'HR_ADMIN' : isManager ? 'MANAGER' : 'EMPLOYEE',
         status: 'ACTIVE',
+        firstName: currentUser?.firstName || null,
+        lastName: currentUser?.lastName || null,
+        jobRole: currentUser?.jobRole || null,
+        resumeFileName: currentUser?.resumeFileName || null,
       });
     }
 
@@ -2501,17 +2558,17 @@ function EmployeeProfile({ role, employees, setEmployees, currentUser }: { role?
 
   useEffect(() => {
     loadData();
-  }, []);
+  }, [currentUser?.id]);
 
   // Sync profile data on load or when userIdentifier / details change
   useEffect(() => {
     if (userIdentifier) {
       const p = loadUserProfile(userIdentifier);
       setProfileData(p);
-      const baseFullName = p.fullName || details?.fullName || currentUser?.name || fallbackName;
+      const baseFullName = p.fullName || details?.name || details?.fullName || currentUser?.name || fallbackName;
       setFormFullName(baseFullName);
-      setFormNickName(p.displayName || baseFullName.split(' ')[0] || '');
-      setFormGender(normalizeGenderValue(p.gender || details?.gender) || 'MALE');
+      setFormNickName(p.displayName || details?.firstName || currentUser?.firstName || baseFullName.split(' ')[0] || '');
+      setFormGender(normalizeGenderValue(p.gender || details?.gender || currentUser?.gender) || 'MALE');
       setFormCountry(p.country || 'United States');
       setFormLanguage(p.language || 'English (US)');
       setFormTimeZone(p.timeZone || '(GMT-05:00) Eastern Time (US & Canada)');
@@ -2681,8 +2738,24 @@ function EmployeeProfile({ role, employees, setEmployees, currentUser }: { role?
     }
   };
 
-  const baseName = details?.fullName || currentUser?.name || fallbackName;
+  const baseName = details?.name || details?.fullName || currentUser?.name || fallbackName;
   const effectiveName = profileData.displayName || formFullName || baseName;
+  const effectiveResumeName = details?.resumeFileName || currentUser?.resumeFileName || null;
+  const effectiveAge = details?.age ?? currentUser?.age ?? null;
+
+  const handleOpenMyResume = async () => {
+    setLoadingResume(true);
+    setError('');
+    try {
+      const targetUrl = currentUser?.id ? `/api/auth/users/${currentUser.id}/resume` : '/api/employee/resume';
+      const doc = await fetchResumeAttachment(targetUrl, effectiveResumeName);
+      setViewingResume(doc);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to load resume document.');
+    } finally {
+      setLoadingResume(false);
+    }
+  };
 
   return (
     <div className="page-enter -mx-5 -mt-5 md:-mx-8 md:-mt-8 min-h-screen pb-16 bg-[#f8fafc]/60 dark:bg-background">
@@ -3188,24 +3261,41 @@ function EmployeeProfile({ role, employees, setEmployees, currentUser }: { role?
               </div>
             </div>
 
+            {/* Age */}
+            {effectiveAge !== null && (
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-2">
+                  Age
+                </label>
+                <div
+                  data-testid="text-profile-age"
+                  className="h-12 w-full rounded-xl px-4 flex items-center text-sm font-medium bg-[#f8fafc]/70 dark:bg-muted/20 border border-slate-100 dark:border-border/40 text-foreground"
+                >
+                  {effectiveAge} years
+                </div>
+              </div>
+            )}
+
             {/* Resume Document */}
-            <div>
+            <div className={effectiveAge === null ? '' : 'sm:col-span-2'}>
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-2">
                 Resume Document
               </label>
-              <div className="h-12 w-full rounded-xl px-4 flex items-center justify-between text-sm bg-[#f8fafc]/70 dark:bg-muted/20 border border-slate-100 dark:border-border/40">
-                <span className="truncate text-xs font-medium text-slate-600 dark:text-slate-400">
-                  {details?.resumeFileName || currentUser?.resumeFileName || 'resume.pdf'}
+              <div className="h-12 w-full rounded-xl px-4 flex items-center justify-between gap-3 text-sm bg-[#f8fafc]/70 dark:bg-muted/20 border border-slate-100 dark:border-border/40">
+                <span className="truncate text-xs font-medium text-slate-600 dark:text-slate-400" data-testid="text-profile-resume-name">
+                  {effectiveResumeName || 'No resume uploaded'}
                 </span>
-                <a
-                  href={`${authBaseUrl}/api/employee/resume`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold px-3 py-1.5 transition-colors cursor-pointer shrink-0"
-                  data-testid="button-view-my-resume"
-                >
-                  <FileText size={13} /> View Resume
-                </a>
+                {effectiveResumeName && (
+                  <button
+                    type="button"
+                    onClick={handleOpenMyResume}
+                    disabled={loadingResume}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 disabled:opacity-60 text-white text-xs font-semibold px-3 py-1.5 transition-colors cursor-pointer shrink-0"
+                    data-testid="button-view-my-resume"
+                  >
+                    <FileText size={13} /> {loadingResume ? 'Opening…' : 'View Resume'}
+                  </button>
+                )}
               </div>
             </div>
           </div>
@@ -3419,6 +3509,8 @@ function EmployeeProfile({ role, employees, setEmployees, currentUser }: { role?
           </div>
         </div>
       )}
+
+      <DocumentViewerModal doc={viewingResume} onClose={() => setViewingResume(null)} />
     </div>
   );
 }
@@ -3435,15 +3527,10 @@ function HREmployees({ employees, setEmployees }: { employees: Employee[]; setEm
   const [newEmployee, setNewEmployee] = useState({ name: '', email: '', department: 'Student Services', designation: '' });
   const [backendUsers, setBackendUsers] = useState<BackendUser[]>([]);
   const [selectedUser, setSelectedUser] = useState<BackendUser | null>(null);
-  const [editModalOpen, setEditModalOpen] = useState(false);
-  const [editForm, setEditForm] = useState({
-    fullName: '',
-    gender: '',
-    dateOfBirth: '',
-    residentialAddress: '',
-    mobileNumber: '',
-  });
-  const [savingDetails, setSavingDetails] = useState(false);
+  const [viewModalOpen, setViewModalOpen] = useState(false);
+  const [viewedDetails, setViewedDetails] = useState<PersonalDetails | null>(null);
+  const [viewingResume, setViewingResume] = useState<LeaveAttachment | null>(null);
+  const [loadingResume, setLoadingResume] = useState(false);
   const [detailsMessage, setDetailsMessage] = useState('');
   const [detailsError, setDetailsError] = useState('');
   const [deleteTarget, setDeleteTarget] = useState<Employee | null>(null);
@@ -3459,6 +3546,7 @@ function HREmployees({ employees, setEmployees }: { employees: Employee[]; setEm
           users.forEach((u) => {
             const idx = updated.findIndex((e) => e.email.toLowerCase() === u.email.toLowerCase());
             const expectedStatus = u.status === 'ACTIVE' ? 'Active' : 'Inactive';
+            const expectedDesignation = u.jobRole || 'Employee';
             if (idx !== -1) {
               if (updated[idx].status !== expectedStatus) {
                 updated[idx] = { ...updated[idx], status: expectedStatus };
@@ -3466,6 +3554,10 @@ function HREmployees({ employees, setEmployees }: { employees: Employee[]; setEm
               }
               if (u.employeeId && updated[idx].id !== u.employeeId) {
                 updated[idx] = { ...updated[idx], id: u.employeeId };
+                changed = true;
+              }
+              if (u.jobRole && updated[idx].designation !== u.jobRole) {
+                updated[idx] = { ...updated[idx], designation: u.jobRole };
                 changed = true;
               }
             } else if (u.role === 'EMPLOYEE') {
@@ -3483,7 +3575,7 @@ function HREmployees({ employees, setEmployees }: { employees: Employee[]; setEm
                 email: u.email,
                 phone: '—',
                 department: 'Student Services',
-                designation: 'Employee',
+                designation: expectedDesignation,
                 joiningDate: today,
                 status: expectedStatus,
               });
@@ -3500,107 +3592,84 @@ function HREmployees({ employees, setEmployees }: { employees: Employee[]; setEm
     loadBackendUsers();
   }, []);
 
-  const openPersonalDetails = async (employee: Employee) => {
+  const openViewDetails = async (employee: Employee) => {
     setDetailsMessage('');
     setDetailsError('');
-    // Look up numeric backend user ID by email
     const match = backendUsers.find((u) => u.email.toLowerCase() === employee.email.toLowerCase());
-    const numericId = match ? match.id : 1;
 
-    try {
-      const details = await authRequest<PersonalDetails>(`/api/hr/employees/${numericId}/personal-details`);
-      setSelectedUserResumeName(details.resumeFileName || null);
-      setSelectedUser({
-        id: details.id,
-        name: details.fullName,
-        email: details.email,
-        role: details.role,
-        status: details.status,
-      });
-      setEditForm({
-        fullName: details.fullName || employee.name,
-        gender: normalizeGenderValue(details.gender),
-        dateOfBirth: details.dateOfBirth || '',
-        residentialAddress: details.residentialAddress || '',
-        mobileNumber: details.mobileNumber || '',
-      });
-    } catch {
-      setSelectedUserResumeName(null);
-      setSelectedUser({
-        id: numericId,
+    if (match) {
+      try {
+        const details = await authRequest<PersonalDetails>(`/api/hr/employees/${match.id}/personal-details`);
+        const resolvedId = details.userId ?? details.id ?? match.id;
+        const resolvedName = details.name || details.fullName || match.name || employee.name;
+        const resolvedResume = details.resumeFileName || match.resumeFileName || null;
+        setSelectedUserResumeName(resolvedResume);
+        setSelectedUser({
+          ...match,
+          id: resolvedId,
+          name: resolvedName,
+          email: details.email || match.email,
+          role: details.role || match.role,
+          status: details.status || match.status,
+          employeeId: details.employeeId || match.employeeId,
+          firstName: details.firstName ?? match.firstName,
+          lastName: details.lastName ?? match.lastName,
+          jobRole: details.jobRole ?? match.jobRole,
+          age: details.age ?? match.age,
+          gender: details.gender ?? match.gender,
+          resumeFileName: resolvedResume,
+        });
+        setViewedDetails(details);
+        setViewModalOpen(true);
+        return;
+      } catch {
+        // Fall back to user summary from /api/hr/users
+      }
+    }
+
+    setSelectedUserResumeName(match?.resumeFileName || null);
+    setSelectedUser(
+      match || {
+        id: 0,
         name: employee.name,
         email: employee.email,
         role: 'EMPLOYEE',
         status: employee.status.toUpperCase(),
-      });
-      setEditForm({
-        fullName: employee.name,
-        gender: '',
-        dateOfBirth: '',
-        residentialAddress: '',
-        mobileNumber: employee.phone !== '—' ? employee.phone : '',
-      });
-    }
-    setEditModalOpen(true);
+        employeeId: employee.id,
+        jobRole: employee.designation,
+      }
+    );
+    setViewedDetails({
+      userId: match?.id || 0,
+      employeeId: match?.employeeId || employee.id,
+      name: employee.name,
+      email: employee.email,
+      gender: match?.gender || null,
+      dateOfBirth: null,
+      age: match?.age ?? null,
+      residentialAddress: null,
+      mobileNumber: employee.phone !== '—' ? employee.phone : null,
+      role: match?.role || 'EMPLOYEE',
+      status: match?.status || employee.status.toUpperCase(),
+      firstName: match?.firstName || null,
+      lastName: match?.lastName || null,
+      jobRole: match?.jobRole || employee.designation,
+      resumeFileName: match?.resumeFileName || null,
+    });
+    setViewModalOpen(true);
   };
 
-  const handleSaveDetails = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!selectedUser) return;
-    setSavingDetails(true);
+  const handleOpenEmployeeResume = async (userId: number, fileName?: string | null) => {
+    if (!userId) return;
+    setLoadingResume(true);
     setDetailsError('');
-    setDetailsMessage('');
-
-    if (!editForm.fullName.trim()) {
-      setDetailsError('Full name is required.');
-      setSavingDetails(false);
-      return;
-    }
-
-    if (editForm.dateOfBirth) {
-      const dob = new Date(editForm.dateOfBirth);
-      if (isNaN(dob.getTime()) || dob >= new Date()) {
-        setDetailsError('Date of birth must be a valid date in the past.');
-        setSavingDetails(false);
-        return;
-      }
-    }
-
-    if (editForm.mobileNumber && !/^[0-9+() -]{7,25}$/.test(editForm.mobileNumber.trim())) {
-      setDetailsError('Mobile number contains invalid characters (allowed: digits, spaces, +, -, parentheses; 7-25 chars).');
-      setSavingDetails(false);
-      return;
-    }
-
     try {
-      await ensureCsrf();
-      await authRequest(`/api/hr/employees/${selectedUser.id}/personal-details`, {
-        method: 'PUT',
-        body: JSON.stringify({
-          fullName: editForm.fullName.trim(),
-          gender: editForm.gender.trim() || null,
-          dateOfBirth: editForm.dateOfBirth || null,
-          residentialAddress: editForm.residentialAddress.trim() || null,
-          mobileNumber: editForm.mobileNumber.trim() || null,
-        }),
-      });
-      setDetailsMessage(`Personal details updated successfully for ${editForm.fullName}.`);
-      loadBackendUsers();
-      setEmployees((prev) =>
-        prev.map((emp) =>
-          emp.email.toLowerCase() === selectedUser.email.toLowerCase()
-            ? { ...emp, name: editForm.fullName.trim(), phone: editForm.mobileNumber.trim() || emp.phone }
-            : emp
-        )
-      );
-      setTimeout(() => {
-        setEditModalOpen(false);
-        setDetailsMessage('');
-      }, 1500);
+      const doc = await fetchResumeAttachment(`/api/hr/users/${userId}/resume`, fileName);
+      setViewingResume(doc);
     } catch (err) {
-      setDetailsError(err instanceof Error ? err.message : 'Unable to update personal details.');
+      setDetailsError(err instanceof Error ? err.message : 'Unable to load employee resume.');
     } finally {
-      setSavingDetails(false);
+      setLoadingResume(false);
     }
   };
 
@@ -3673,14 +3742,12 @@ function HREmployees({ employees, setEmployees }: { employees: Employee[]; setEm
     setAddOpen(false);
   };
 
-  const previewAge = computeAge(editForm.dateOfBirth);
-
   return (
     <div className="page-enter">
       <SectionTitle
         eyebrow="People operations"
         title="Employees & managers"
-        detail={`${employees.length} people in your directory. HR can manage personal records for both employees and managers.`}
+        detail={`${employees.length} people in your directory. View employee profiles, designations, and uploaded resumes.`}
         action={
           <Button testId="button-add-employee" variant="secondary" onClick={() => setAddOpen((value) => !value)}>
             <Plus size={16} /> Add employee
@@ -3688,158 +3755,119 @@ function HREmployees({ employees, setEmployees }: { employees: Employee[]; setEm
         }
       />
 
-      {!editModalOpen && detailsMessage && (
+      {!viewModalOpen && detailsMessage && (
         <p role="alert" className="mb-4 rounded-lg bg-emerald-50 border border-emerald-200 p-3 text-xs font-semibold text-emerald-700">
           {detailsMessage}
         </p>
       )}
-      {!editModalOpen && detailsError && (
+      {!viewModalOpen && detailsError && (
         <p role="alert" className="mb-4 rounded-lg bg-rose-50 border border-rose-200 p-3 text-xs font-semibold text-rose-700">
           {detailsError}
         </p>
       )}
 
-      {editModalOpen && selectedUser && (
-        <div className="mb-6 rounded-2xl border border-primary/30 bg-card p-6 shadow-md">
-          <div className="flex items-center justify-between">
+      {viewModalOpen && selectedUser && viewedDetails && (
+        <div className="mb-6 rounded-2xl border border-primary/30 bg-card p-6 shadow-md" data-testid="modal-view-employee-details">
+          <div className="flex items-center justify-between border-b border-border/70 pb-4">
             <div className="flex items-center gap-3">
               <UserAvatar user={{ id: selectedUser.id, name: selectedUser.name, email: selectedUser.email }} className="h-12 w-12" />
               <div>
-                <h3 className="text-lg font-bold">Edit personal details: {selectedUser.name}</h3>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h3 className="text-lg font-bold">Employee details: {selectedUser.name}</h3>
+                  <Badge tone="info">Read-only</Badge>
+                </div>
                 <p className="mt-1 text-xs text-muted-foreground">
                   Account role: <span className="font-semibold">{selectedUser.role}</span> · Email: {selectedUser.email}
+                  {viewedDetails.employeeId ? ` · ID: ${viewedDetails.employeeId}` : ''}
                 </p>
               </div>
             </div>
             <button
               type="button"
               data-testid="button-close-details-modal"
-              onClick={() => setEditModalOpen(false)}
+              onClick={() => setViewModalOpen(false)}
               className="rounded-lg p-2 text-muted-foreground hover:bg-muted"
             >
               <X size={17} />
             </button>
           </div>
 
-          {detailsMessage && (
-            <p role="alert" className="mt-4 rounded-lg bg-emerald-50 border border-emerald-200 p-3 text-xs font-semibold text-emerald-700">
-              {detailsMessage}
-            </p>
-          )}
           {detailsError && (
             <p role="alert" className="mt-4 rounded-lg bg-rose-50 border border-rose-200 p-3 text-xs font-semibold text-rose-700">
               {detailsError}
             </p>
           )}
 
-          <form onSubmit={handleSaveDetails} className="mt-5 space-y-4">
-            <div className="grid gap-4 sm:grid-cols-2">
-              <label className="block text-sm font-medium">
-                Full name *
-                <input
-                  data-testid="input-edit-fullname"
-                  required
-                  value={editForm.fullName}
-                  onChange={(e) => setEditForm({ ...editForm, fullName: e.target.value })}
-                  className="mt-1.5 h-10 w-full rounded-lg border border-input bg-background px-3 text-sm outline-none focus:border-primary"
-                />
-              </label>
+          <div className="mt-5 grid gap-4 sm:grid-cols-2 text-sm">
+            <div className="rounded-xl border border-border/70 bg-muted/20 p-3">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">First Name</p>
+              <p className="mt-1 font-medium text-foreground">{viewedDetails.firstName || selectedUser.name.split(' ')[0] || '—'}</p>
+            </div>
+            <div className="rounded-xl border border-border/70 bg-muted/20 p-3">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Last Name</p>
+              <p className="mt-1 font-medium text-foreground">{viewedDetails.lastName || selectedUser.name.split(' ').slice(1).join(' ') || '—'}</p>
+            </div>
+            <div className="rounded-xl border border-border/70 bg-muted/20 p-3">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Job Role / Designation</p>
+              <p className="mt-1 font-medium text-foreground">{viewedDetails.jobRole || selectedUser.jobRole || '—'}</p>
+            </div>
+            <div className="rounded-xl border border-border/70 bg-muted/20 p-3">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Age</p>
+              <p className="mt-1 font-medium text-foreground">{viewedDetails.age !== null && viewedDetails.age !== undefined ? `${viewedDetails.age} years` : '—'}</p>
+            </div>
+            <div className="rounded-xl border border-border/70 bg-muted/20 p-3">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Gender</p>
+              <p className="mt-1 font-medium text-foreground">{viewedDetails.gender || '—'}</p>
+            </div>
+            <div className="rounded-xl border border-border/70 bg-muted/20 p-3">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Mobile Number</p>
+              <p className="mt-1 font-medium text-foreground">{viewedDetails.mobileNumber || '—'}</p>
+            </div>
+            {viewedDetails.dateOfBirth && (
+              <div className="rounded-xl border border-border/70 bg-muted/20 p-3">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Date of Birth</p>
+                <p className="mt-1 font-medium text-foreground">{viewedDetails.dateOfBirth}</p>
+              </div>
+            )}
+            <div className="rounded-xl border border-border/70 bg-muted/20 p-3 sm:col-span-2">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Residential Address</p>
+              <p className="mt-1 font-medium text-foreground">{viewedDetails.residentialAddress || '—'}</p>
+            </div>
 
-              <label className="block text-sm font-medium">
-                Gender
-                <select
-                  data-testid="select-edit-gender"
-                  value={editForm.gender}
-                  onChange={(e) => setEditForm({ ...editForm, gender: e.target.value })}
-                  className="mt-1.5 h-10 w-full rounded-lg border border-input bg-background px-3 text-sm outline-none focus:border-primary"
-                >
-                  <option value="">Select gender...</option>
-                  <option value="MALE">Male</option>
-                  <option value="FEMALE">Female</option>
-                  <option value="NON_BINARY">Non-binary</option>
-                  <option value="OTHER">Other</option>
-                  <option value="PREFER_NOT_TO_SAY">Prefer not to say</option>
-                </select>
-              </label>
-
-              <div>
-                <label className="block text-sm font-medium">
-                  Date of birth
-                  <input
-                    data-testid="input-edit-dob"
-                    type="date"
-                    max={new Date().toISOString().slice(0, 10)}
-                    value={editForm.dateOfBirth}
-                    onChange={(e) => setEditForm({ ...editForm, dateOfBirth: e.target.value })}
-                    className="mt-1.5 h-10 w-full rounded-lg border border-input bg-background px-3 text-sm outline-none focus:border-primary"
-                  />
-                </label>
-                <div className="mt-1 text-xs text-muted-foreground flex items-center gap-1.5">
-                  <span>Calculated age:</span>
-                  <span className="font-semibold text-foreground">
-                    {previewAge !== null ? `${previewAge} years old` : '—'}
-                  </span>
+            <div className="sm:col-span-2 rounded-xl border border-border bg-muted/20 p-3.5 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 overflow-hidden">
+                <FileText size={18} className="text-primary shrink-0" />
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-foreground">Employee Resume</p>
+                  <p className="text-[11px] text-muted-foreground truncate" data-testid="text-employee-resume-name">
+                    {selectedUserResumeName || 'No resume uploaded'}
+                  </p>
                 </div>
               </div>
-
-              <label className="block text-sm font-medium">
-                Mobile number
-                <input
-                  data-testid="input-edit-mobile"
-                  placeholder="+1 (555) 019-3456"
-                  value={editForm.mobileNumber}
-                  onChange={(e) => setEditForm({ ...editForm, mobileNumber: e.target.value })}
-                  className="mt-1.5 h-10 w-full rounded-lg border border-input bg-background px-3 text-sm outline-none focus:border-primary"
-                />
-              </label>
-
-              <label className="block text-sm font-medium sm:col-span-2">
-                Residential address
-                <textarea
-                  data-testid="input-edit-address"
-                  rows={2}
-                  placeholder="Street, City, Postal Code"
-                  value={editForm.residentialAddress}
-                  onChange={(e) => setEditForm({ ...editForm, residentialAddress: e.target.value })}
-                  className="mt-1.5 w-full resize-none rounded-lg border border-input bg-background p-3 text-sm outline-none focus:border-primary"
-                />
-              </label>
-
-              {selectedUser && (
-                <div className="sm:col-span-2 rounded-xl border border-border bg-muted/20 p-3.5 flex items-center justify-between">
-                  <div className="flex items-center gap-2.5 overflow-hidden">
-                    <FileText size={18} className="text-primary shrink-0" />
-                    <div>
-                      <p className="text-xs font-semibold text-foreground">Employee Resume</p>
-                      <p className="text-[11px] text-muted-foreground truncate">{selectedUserResumeName || 'Uploaded document available'}</p>
-                    </div>
-                  </div>
-                  <a
-                    href={`${authBaseUrl}/api/hr/users/${selectedUser.id}/resume`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    data-testid="link-employee-resume"
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-primary/10 hover:bg-primary/20 text-primary px-3 py-1.5 text-xs font-semibold transition-colors shrink-0"
-                  >
-                    <Download size={13} /> View / Download
-                  </a>
-                </div>
+              {selectedUserResumeName && selectedUser.id > 0 && (
+                <button
+                  type="button"
+                  disabled={loadingResume}
+                  onClick={() => handleOpenEmployeeResume(selectedUser.id, selectedUserResumeName)}
+                  data-testid="link-employee-resume"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-primary/10 hover:bg-primary/20 text-primary px-3 py-1.5 text-xs font-semibold transition-colors shrink-0 cursor-pointer disabled:opacity-50"
+                >
+                  <Eye size={13} /> {loadingResume ? 'Opening…' : 'View Resume'}
+                </button>
               )}
             </div>
+          </div>
 
-            <div className="flex items-center gap-2 pt-2">
-              <Button type="submit" testId="button-save-details" disabled={savingDetails}>
-                {savingDetails ? 'Saving…' : 'Save personal details'}
-              </Button>
-              <Button
-                variant="ghost"
-                testId="button-cancel-edit-details"
-                onClick={() => setEditModalOpen(false)}
-              >
-                Cancel
-              </Button>
-            </div>
-          </form>
+          <div className="mt-5 flex justify-end pt-2 border-t border-border/60">
+            <Button
+              variant="secondary"
+              type="button"
+              testId="button-close-view-details"
+              onClick={() => setViewModalOpen(false)}
+            >
+              Close
+            </Button>
+          </div>
         </div>
       )}
 
@@ -3933,7 +3961,9 @@ function HREmployees({ employees, setEmployees }: { employees: Employee[]; setEm
               </tr>
             </thead>
             <tbody className="divide-y divide-border">
-              {filtered.map((employee) => (
+              {filtered.map((employee) => {
+                const backendMatch = backendUsers.find((u) => u.email.toLowerCase() === employee.email.toLowerCase());
+                return (
                 <tr key={employee.id} data-testid={`row-employee-${employee.id}`} className="transition-colors hover:bg-muted/30">
                   <td className="px-5 py-4">
                     <div className="flex items-center gap-3">
@@ -3952,13 +3982,23 @@ function HREmployees({ employees, setEmployees }: { employees: Employee[]; setEm
                   </td>
                   <td className="px-5 py-4 text-right">
                     <div className="flex items-center justify-end gap-2">
+                      {backendMatch?.resumeFileName && (
+                        <Button
+                          testId={`button-view-resume-${employee.id}`}
+                          variant="ghost"
+                          className="px-2.5 text-xs text-primary"
+                          onClick={() => handleOpenEmployeeResume(backendMatch.id, backendMatch.resumeFileName)}
+                        >
+                          <FileText size={13} /> Resume
+                        </Button>
+                      )}
                       <Button
-                        testId={`button-edit-details-${employee.id}`}
+                        testId={`button-view-details-${employee.id}`}
                         variant="secondary"
                         className="px-2.5 text-xs"
-                        onClick={() => openPersonalDetails(employee)}
+                        onClick={() => openViewDetails(employee)}
                       >
-                        <Pencil size={13} /> Edit details
+                        <Eye size={13} /> View details
                       </Button>
                       <Button
                         testId={`button-toggle-${employee.id}`}
@@ -3979,7 +4019,8 @@ function HREmployees({ employees, setEmployees }: { employees: Employee[]; setEm
                     </div>
                   </td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
           {filtered.length === 0 && (
@@ -3997,6 +4038,8 @@ function HREmployees({ employees, setEmployees }: { employees: Employee[]; setEm
         onClose={() => setDeleteTarget(null)}
         onConfirm={handleConfirmDeleteEmployee}
       />
+
+      <DocumentViewerModal doc={viewingResume} onClose={() => setViewingResume(null)} />
     </div>
   );
 }
@@ -4017,16 +4060,11 @@ function HRManagers({ employees, setEmployees }: { employees: Employee[]; setEmp
   const [selectedEmployeeEmail, setSelectedEmployeeEmail] = useState('');
   const [newManager, setNewManager] = useState({ name: '', email: '', department: 'Admissions' });
 
-  const [editModalOpen, setEditModalOpen] = useState(false);
+  const [viewModalOpen, setViewModalOpen] = useState(false);
   const [selectedManager, setSelectedManager] = useState<ManagerSummary | null>(null);
-  const [editForm, setEditForm] = useState({
-    fullName: '',
-    gender: '',
-    dateOfBirth: '',
-    residentialAddress: '',
-    mobileNumber: '',
-  });
-  const [savingDetails, setSavingDetails] = useState(false);
+  const [viewedDetails, setViewedDetails] = useState<PersonalDetails | null>(null);
+  const [viewingResume, setViewingResume] = useState<LeaveAttachment | null>(null);
+  const [loadingResume, setLoadingResume] = useState(false);
   const [selectedManagerResumeName, setSelectedManagerResumeName] = useState<string | null>(null);
 
   const [teamModalOpen, setTeamModalOpen] = useState(false);
@@ -4041,21 +4079,34 @@ function HRManagers({ employees, setEmployees }: { employees: Employee[]; setEmp
   const [savingPerms, setSavingPerms] = useState(false);
 
   const [deleteTarget, setDeleteTarget] = useState<ManagerSummary | null>(null);
+  const [backendUsers, setBackendUsers] = useState<Array<{ id: number; email: string }>>([]);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
 
   const loadBackendManagers = async () => {
     try {
-      const data = await authRequest<Array<{
-        id: number;
-        name: string;
-        email: string;
-        role: string;
-        status: string;
-        employeeId?: string;
-        assignedCount: number;
-        permissions: string[];
-      }>>('/api/hr/managers');
+      const [data, usersData] = await Promise.all([
+        authRequest<Array<{
+          id: number;
+          name: string;
+          email: string;
+          role: string;
+          status: string;
+          employeeId?: string;
+          assignedCount: number;
+          permissions: string[];
+          firstName?: string | null;
+          lastName?: string | null;
+          jobRole?: string | null;
+          age?: number | null;
+          gender?: string | null;
+          resumeFileName?: string | null;
+        }>>('/api/hr/managers'),
+        authRequest<Array<{ id: number; email: string }>>('/api/hr/users').catch(() => []),
+      ]);
+      if (Array.isArray(usersData)) {
+        setBackendUsers(usersData);
+      }
       if (data && Array.isArray(data) && data.length > 0) {
         setManagers((prev) => {
           const map = new Map<string, ManagerSummary>();
@@ -4069,10 +4120,16 @@ function HRManagers({ employees, setEmployees }: { employees: Employee[]; setEmp
               email: d.email,
               employeeId: d.employeeId || existing?.employeeId,
               department: existing?.department || 'Operations',
-              role: existing?.role || 'Manager',
+              role: d.jobRole || existing?.role || 'Manager',
               status: d.status === 'ACTIVE' ? 'Active' : 'Inactive',
               assignedCount: d.assignedCount,
               permissions: d.permissions && d.permissions.length > 0 ? d.permissions : existing?.permissions || [],
+              firstName: d.firstName ?? existing?.firstName,
+              lastName: d.lastName ?? existing?.lastName,
+              jobRole: d.jobRole ?? existing?.jobRole,
+              age: d.age ?? existing?.age,
+              gender: d.gender ?? existing?.gender,
+              resumeFileName: d.resumeFileName ?? existing?.resumeFileName,
             });
           });
           return Array.from(map.values());
@@ -4087,84 +4144,53 @@ function HRManagers({ employees, setEmployees }: { employees: Employee[]; setEmp
     loadBackendManagers();
   }, []);
 
-  const openPersonalDetails = async (mgr: ManagerSummary) => {
+  const openViewDetails = async (mgr: ManagerSummary) => {
     setSelectedManager(mgr);
-    setEditForm({
-      fullName: mgr.name,
-      gender: '',
-      dateOfBirth: '',
-      residentialAddress: '',
-      mobileNumber: '',
+    setSelectedManagerResumeName(mgr.resumeFileName || null);
+    setViewedDetails({
+      userId: typeof mgr.id === 'number' ? mgr.id : 0,
+      employeeId: mgr.employeeId || null,
+      name: mgr.name,
+      email: mgr.email,
+      gender: mgr.gender || null,
+      dateOfBirth: null,
+      age: mgr.age ?? null,
+      residentialAddress: null,
+      mobileNumber: null,
+      role: mgr.role,
+      status: mgr.status.toUpperCase(),
+      firstName: mgr.firstName || null,
+      lastName: mgr.lastName || null,
+      jobRole: mgr.jobRole || mgr.role,
+      resumeFileName: mgr.resumeFileName || null,
     });
-    setEditModalOpen(true);
+    setViewModalOpen(true);
     setError('');
     setMessage('');
 
-    try {
-      const details = await authRequest<PersonalDetails>(`/api/hr/employees/${mgr.id}/personal-details`);
-      if (details) {
-        setSelectedManagerResumeName(details.resumeFileName || null);
-        setEditForm({
-          fullName: details.fullName || mgr.name,
-          gender: details.gender || '',
-          dateOfBirth: details.dateOfBirth || '',
-          residentialAddress: details.residentialAddress || '',
-          mobileNumber: details.mobileNumber || '',
-        });
+    if (typeof mgr.id === 'number' || /^\d+$/.test(String(mgr.id))) {
+      try {
+        const details = await authRequest<PersonalDetails>(`/api/hr/employees/${mgr.id}/personal-details`);
+        if (details) {
+          setSelectedManagerResumeName(details.resumeFileName || mgr.resumeFileName || null);
+          setViewedDetails(details);
+        }
+      } catch {
+        // Use summary fields already loaded
       }
-    } catch {
-      setSelectedManagerResumeName(null);
     }
   };
 
-  const handleSaveDetails = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!selectedManager) return;
-    setSavingDetails(true);
+  const handleOpenManagerResume = async (managerId: number | string, fileName?: string | null) => {
+    setLoadingResume(true);
     setError('');
-    setMessage('');
-
-    if (!editForm.fullName.trim()) {
-      setError('Full name is required.');
-      setSavingDetails(false);
-      return;
-    }
-
     try {
-      await ensureCsrf();
-      await authRequest(`/api/hr/employees/${selectedManager.id}/personal-details`, {
-        method: 'PUT',
-        body: JSON.stringify({
-          fullName: editForm.fullName.trim(),
-          gender: editForm.gender.trim() || null,
-          dateOfBirth: editForm.dateOfBirth || null,
-          residentialAddress: editForm.residentialAddress.trim() || null,
-          mobileNumber: editForm.mobileNumber.trim() || null,
-        }),
-      });
-      setMessage(`Personal details updated successfully for ${editForm.fullName}.`);
-      setManagers((prev) =>
-        prev.map((m) =>
-          m.id === selectedManager.id
-            ? { ...m, name: editForm.fullName.trim() }
-            : m
-        )
-      );
-      setEmployees((prev) =>
-        prev.map((emp) =>
-          emp.email.toLowerCase() === selectedManager.email.toLowerCase()
-            ? { ...emp, name: editForm.fullName.trim() }
-            : emp
-        )
-      );
-      setTimeout(() => {
-        setEditModalOpen(false);
-        setMessage('');
-      }, 1500);
+      const doc = await fetchResumeAttachment(`/api/hr/users/${managerId}/resume`, fileName);
+      setViewingResume(doc);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to update personal details.');
+      setError(err instanceof Error ? err.message : 'Unable to load manager resume.');
     } finally {
-      setSavingDetails(false);
+      setLoadingResume(false);
     }
   };
 
@@ -4192,17 +4218,26 @@ function HRManagers({ employees, setEmployees }: { employees: Employee[]; setEmp
 
   const handleAssignEmployee = async () => {
     if (!activeTeamManager || !selectedAssigneeId) return;
+    const emp = employees.find((e) => e.id === selectedAssigneeId || e.email === selectedAssigneeId);
+    const matchedBackendUser = emp
+      ? backendUsers.find((u) => u.email.toLowerCase() === emp.email.toLowerCase())
+      : backendUsers.find((u) => String(u.id) === selectedAssigneeId || u.email.toLowerCase() === selectedAssigneeId.toLowerCase());
+    const numericId = matchedBackendUser?.id ?? (/^\d+$/.test(selectedAssigneeId.trim()) ? Number(selectedAssigneeId.trim()) : null);
+    if (!numericId || !Number.isInteger(numericId) || numericId <= 0) {
+      setError('Unable to assign team member: selected employee is not linked to a backend user account.');
+      setTimeout(() => setError(''), 4000);
+      return;
+    }
     try {
       await ensureCsrf();
       await authRequest(`/api/hr/managers/${activeTeamManager.id}/assignments`, {
         method: 'POST',
-        body: JSON.stringify({ employeeId: Number(selectedAssigneeId) || 1 }),
+        body: JSON.stringify({ employeeId: numericId }),
       });
-      const emp = employees.find((e) => e.id === selectedAssigneeId || e.email === selectedAssigneeId);
       if (emp) {
         setTeamAssignments((prev) => [
           ...prev,
-          { id: prev.length + 1, name: emp.name, email: emp.email, department: emp.department, employeeId: emp.id },
+          { id: numericId, name: emp.name, email: emp.email, department: emp.department, employeeId: emp.id },
         ]);
       }
       setManagers((prev) =>
@@ -4349,31 +4384,12 @@ function HRManagers({ employees, setEmployees }: { employees: Employee[]; setEmp
         method: 'POST',
         body: JSON.stringify({ name, email, department: dept }),
       });
-    } catch {
-      // Local fallback
+      await loadBackendManagers();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to add or promote manager.');
+      setTimeout(() => setError(''), 4000);
+      return;
     }
-
-    setManagers((prev) => {
-      const existingIdx = prev.findIndex((m) => m.email.toLowerCase() === email.toLowerCase());
-      if (existingIdx !== -1) {
-        const copy = [...prev];
-        copy[existingIdx] = { ...copy[existingIdx], status: 'Active' };
-        return copy;
-      }
-      return [
-        ...prev,
-        {
-          id: Date.now(),
-          name,
-          email,
-          department: dept,
-          role: `${dept} Manager`,
-          status: 'Active',
-          assignedCount: 0,
-          permissions: ['VIEW_ASSIGNED_EMPLOYEES', 'REVIEW_ASSIGNED_LEAVE', 'VIEW_ASSIGNED_ATTENDANCE', 'UPDATE_ASSIGNED_EMPLOYEE_PROFILE'],
-        },
-      ];
-    });
 
     setAddOpen(false);
     setSelectedEmployeeEmail('');
@@ -4388,7 +4404,6 @@ function HRManagers({ employees, setEmployees }: { employees: Employee[]; setEmp
       `${mgr.name} ${mgr.department || ''} ${mgr.email} ${mgr.employeeId || ''}`.toLowerCase().includes(query.toLowerCase())
   );
 
-  const previewAge = computeAge(editForm.dateOfBirth);
   const totalAssignedTeam = managers.reduce((sum, m) => sum + (m.assignedCount || 0), 0);
   const activeCount = managers.filter((m) => m.status === 'Active').length;
 
@@ -4397,7 +4412,7 @@ function HRManagers({ employees, setEmployees }: { employees: Employee[]; setEmp
       <SectionTitle
         eyebrow="People operations"
         title="Managers"
-        detail={`${managers.length} managers in your organization. Supervise manager permissions, oversee assigned teams, and edit manager profiles.`}
+        detail={`${managers.length} managers in your organization. Supervise manager permissions, oversee assigned teams, and view manager profiles.`}
         action={
           <Button testId="button-add-manager" variant="secondary" onClick={() => setAddOpen((v) => !v)}>
             <Plus size={16} /> Add manager
@@ -4529,14 +4544,17 @@ function HRManagers({ employees, setEmployees }: { employees: Employee[]; setEmp
         </div>
       )}
 
-      {/* Edit Personal Details Modal */}
-      {editModalOpen && selectedManager && (
-        <div className="mb-6 rounded-2xl border border-primary/30 bg-card p-6 shadow-md">
-          <div className="flex items-center justify-between">
+      {/* Read-Only Manager Details Modal */}
+      {viewModalOpen && selectedManager && viewedDetails && (
+        <div className="mb-6 rounded-2xl border border-primary/30 bg-card p-6 shadow-md" data-testid="modal-view-manager-details">
+          <div className="flex items-center justify-between border-b border-border/70 pb-4">
             <div className="flex items-center gap-3">
               <UserAvatar user={{ id: selectedManager.id, name: selectedManager.name, email: selectedManager.email }} className="h-12 w-12" />
               <div>
-                <h3 className="text-lg font-bold">Edit manager details: {selectedManager.name}</h3>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h3 className="text-lg font-bold">Manager details: {viewedDetails.name || viewedDetails.fullName || selectedManager.name}</h3>
+                  <Badge tone="info">Read-only</Badge>
+                </div>
                 <p className="mt-1 text-xs text-muted-foreground">
                   Manager Email: <span className="font-semibold text-foreground">{selectedManager.email}</span> · Dept: {selectedManager.department}
                 </p>
@@ -4545,122 +4563,77 @@ function HRManagers({ employees, setEmployees }: { employees: Employee[]; setEmp
             <button
               type="button"
               data-testid="button-close-manager-details-modal"
-              onClick={() => setEditModalOpen(false)}
+              onClick={() => setViewModalOpen(false)}
               className="rounded-lg p-2 text-muted-foreground hover:bg-muted"
             >
               <X size={17} />
             </button>
           </div>
 
-          <form onSubmit={handleSaveDetails} className="mt-5 space-y-4">
-            <div className="grid gap-4 sm:grid-cols-2">
-              <label className="block text-sm font-medium">
-                Full name *
-                <input
-                  data-testid="input-edit-manager-fullname"
-                  required
-                  value={editForm.fullName}
-                  onChange={(e) => setEditForm({ ...editForm, fullName: e.target.value })}
-                  className="mt-1.5 h-10 w-full rounded-lg border border-input bg-background px-3 text-sm outline-none focus:border-primary"
-                />
-              </label>
+          <div className="mt-5 grid gap-4 sm:grid-cols-2 text-sm">
+            <div className="rounded-xl border border-border/70 bg-muted/20 p-3">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">First Name</p>
+              <p className="mt-1 font-medium text-foreground">{viewedDetails.firstName || selectedManager.name.split(' ')[0] || '—'}</p>
+            </div>
+            <div className="rounded-xl border border-border/70 bg-muted/20 p-3">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Last Name</p>
+              <p className="mt-1 font-medium text-foreground">{viewedDetails.lastName || selectedManager.name.split(' ').slice(1).join(' ') || '—'}</p>
+            </div>
+            <div className="rounded-xl border border-border/70 bg-muted/20 p-3">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Job Role / Designation</p>
+              <p className="mt-1 font-medium text-foreground">{viewedDetails.jobRole || selectedManager.jobRole || selectedManager.role || '—'}</p>
+            </div>
+            <div className="rounded-xl border border-border/70 bg-muted/20 p-3">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Age</p>
+              <p className="mt-1 font-medium text-foreground">{viewedDetails.age !== null && viewedDetails.age !== undefined ? `${viewedDetails.age} years` : '—'}</p>
+            </div>
+            <div className="rounded-xl border border-border/70 bg-muted/20 p-3">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Gender</p>
+              <p className="mt-1 font-medium text-foreground">{viewedDetails.gender || '—'}</p>
+            </div>
+            <div className="rounded-xl border border-border/70 bg-muted/20 p-3">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Mobile Number</p>
+              <p className="mt-1 font-medium text-foreground">{viewedDetails.mobileNumber || '—'}</p>
+            </div>
+            <div className="rounded-xl border border-border/70 bg-muted/20 p-3 sm:col-span-2">
+              <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">Residential Address</p>
+              <p className="mt-1 font-medium text-foreground">{viewedDetails.residentialAddress || '—'}</p>
+            </div>
 
-              <label className="block text-sm font-medium">
-                Gender
-                <select
-                  data-testid="select-edit-manager-gender"
-                  value={editForm.gender}
-                  onChange={(e) => setEditForm({ ...editForm, gender: e.target.value })}
-                  className="mt-1.5 h-10 w-full rounded-lg border border-input bg-background px-3 text-sm outline-none focus:border-primary"
-                >
-                  <option value="">Select gender...</option>
-                  <option value="MALE">Male</option>
-                  <option value="FEMALE">Female</option>
-                  <option value="NON_BINARY">Non-binary</option>
-                  <option value="OTHER">Other</option>
-                  <option value="PREFER_NOT_TO_SAY">Prefer not to say</option>
-                </select>
-              </label>
-
-              <div>
-                <label className="block text-sm font-medium">
-                  Date of birth
-                  <input
-                    data-testid="input-edit-manager-dob"
-                    type="date"
-                    max={new Date().toISOString().slice(0, 10)}
-                    value={editForm.dateOfBirth}
-                    onChange={(e) => setEditForm({ ...editForm, dateOfBirth: e.target.value })}
-                    className="mt-1.5 h-10 w-full rounded-lg border border-input bg-background px-3 text-sm outline-none focus:border-primary"
-                  />
-                </label>
-                <div className="mt-1 text-xs text-muted-foreground flex items-center gap-1.5">
-                  <span>Calculated age:</span>
-                  <span className="font-semibold text-foreground">
-                    {previewAge !== null ? `${previewAge} years old` : '—'}
-                  </span>
+            <div className="sm:col-span-2 rounded-xl border border-border bg-muted/20 p-3.5 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 overflow-hidden">
+                <FileText size={18} className="text-primary shrink-0" />
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-foreground">Manager Resume</p>
+                  <p className="text-[11px] text-muted-foreground truncate">
+                    {selectedManagerResumeName || 'No resume uploaded'}
+                  </p>
                 </div>
               </div>
-
-              <label className="block text-sm font-medium">
-                Mobile number
-                <input
-                  data-testid="input-edit-manager-mobile"
-                  placeholder="+1 (555) 019-3456"
-                  value={editForm.mobileNumber}
-                  onChange={(e) => setEditForm({ ...editForm, mobileNumber: e.target.value })}
-                  className="mt-1.5 h-10 w-full rounded-lg border border-input bg-background px-3 text-sm outline-none focus:border-primary"
-                />
-              </label>
-
-              <label className="block text-sm font-medium sm:col-span-2">
-                Residential address
-                <textarea
-                  data-testid="input-edit-manager-address"
-                  rows={2}
-                  placeholder="Street, City, Postal Code"
-                  value={editForm.residentialAddress}
-                  onChange={(e) => setEditForm({ ...editForm, residentialAddress: e.target.value })}
-                  className="mt-1.5 w-full resize-none rounded-lg border border-input bg-background p-3 text-sm outline-none focus:border-primary"
-                />
-              </label>
-
-              {selectedManager && (
-                <div className="sm:col-span-2 rounded-xl border border-border bg-muted/20 p-3.5 flex items-center justify-between">
-                  <div className="flex items-center gap-2.5 overflow-hidden">
-                    <FileText size={18} className="text-primary shrink-0" />
-                    <div>
-                      <p className="text-xs font-semibold text-foreground">Manager Resume</p>
-                      <p className="text-[11px] text-muted-foreground truncate">{selectedManagerResumeName || 'Uploaded document available'}</p>
-                    </div>
-                  </div>
-                  <a
-                    href={`${authBaseUrl}/api/hr/users/${selectedManager.id}/resume`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    data-testid="link-manager-resume"
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-primary/10 hover:bg-primary/20 text-primary px-3 py-1.5 text-xs font-semibold transition-colors shrink-0"
-                  >
-                    <Download size={13} /> View / Download
-                  </a>
-                </div>
+              {selectedManagerResumeName && (
+                <button
+                  type="button"
+                  disabled={loadingResume}
+                  onClick={() => handleOpenManagerResume(selectedManager.id, selectedManagerResumeName)}
+                  data-testid="link-manager-resume"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-primary/10 hover:bg-primary/20 text-primary px-3 py-1.5 text-xs font-semibold transition-colors shrink-0 cursor-pointer disabled:opacity-50"
+                >
+                  <Eye size={13} /> {loadingResume ? 'Opening…' : 'View Resume'}
+                </button>
               )}
             </div>
+          </div>
 
-            <div className="flex items-center gap-2 pt-2">
-              <Button type="submit" testId="button-save-manager-details" disabled={savingDetails}>
-                {savingDetails ? 'Saving…' : 'Save personal details'}
-              </Button>
-              <Button
-                variant="ghost"
-                type="button"
-                testId="button-cancel-manager-details"
-                onClick={() => setEditModalOpen(false)}
-              >
-                Cancel
-              </Button>
-            </div>
-          </form>
+          <div className="mt-5 flex justify-end pt-2 border-t border-border/60">
+            <Button
+              variant="secondary"
+              type="button"
+              testId="button-close-manager-details"
+              onClick={() => setViewModalOpen(false)}
+            >
+              Close
+            </Button>
+          </div>
         </div>
       )}
 
@@ -4951,13 +4924,23 @@ function HRManagers({ employees, setEmployees }: { employees: Employee[]; setEmp
                   </td>
                   <td className="px-5 py-4 text-right">
                     <div className="flex items-center justify-end gap-1.5">
+                      {mgr.resumeFileName && (
+                        <Button
+                          testId={`button-view-resume-${mgr.id}`}
+                          variant="ghost"
+                          className="px-2.5 text-xs text-primary"
+                          onClick={() => handleOpenManagerResume(mgr.id, mgr.resumeFileName)}
+                        >
+                          <FileText size={13} /> Resume
+                        </Button>
+                      )}
                       <Button
-                        testId={`button-edit-details-${mgr.id}`}
+                        testId={`button-view-details-${mgr.id}`}
                         variant="secondary"
                         className="px-2.5 text-xs"
-                        onClick={() => openPersonalDetails(mgr)}
+                        onClick={() => openViewDetails(mgr)}
                       >
-                        <Pencil size={13} /> Edit details
+                        <Eye size={13} /> View details
                       </Button>
                       <Button
                         testId={`button-team-${mgr.id}`}
@@ -5012,6 +4995,8 @@ function HRManagers({ employees, setEmployees }: { employees: Employee[]; setEmp
         onClose={() => setDeleteTarget(null)}
         onConfirm={handleConfirmDeleteManager}
       />
+
+      <DocumentViewerModal doc={viewingResume} onClose={() => setViewingResume(null)} />
     </div>
   );
 }
@@ -5962,6 +5947,8 @@ function HRRegistrationsPage({
   const [dismissingId, setDismissingId] = useState<number | null>(null);
   const [resolutionNote, setResolutionNote] = useState('');
   const [deleteRegTarget, setDeleteRegTarget] = useState<RegistrationItem | null>(null);
+  const [viewingResume, setViewingResume] = useState<LeaveAttachment | null>(null);
+  const [loadingResume, setLoadingResume] = useState(false);
 
   const refresh = () => {
     authRequest<RegistrationItem[]>('/api/hr/employee-registrations')
@@ -6260,15 +6247,26 @@ function HRRegistrationsPage({
                           </p>
                         )}
                         {item.resumeFileName && (
-                          <a
-                            href={`${authBaseUrl}/api/hr/users/${item.id}/resume`}
-                            target="_blank"
-                            rel="noopener noreferrer"
+                          <button
+                            type="button"
+                            disabled={loadingResume}
+                            onClick={async () => {
+                              setLoadingResume(true);
+                              setError('');
+                              try {
+                                const doc = await fetchResumeAttachment(`/api/hr/users/${item.id}/resume`, item.resumeFileName);
+                                setViewingResume(doc);
+                              } catch (err) {
+                                setError(err instanceof Error ? err.message : 'Unable to load resume.');
+                              } finally {
+                                setLoadingResume(false);
+                              }
+                            }}
                             data-testid={`link-resume-${item.id}`}
-                            className="mt-1 inline-flex items-center gap-1 rounded bg-primary/10 px-2 py-0.5 text-[11px] font-semibold text-primary hover:bg-primary/20 transition-colors"
+                            className="mt-1 inline-flex items-center gap-1 rounded bg-primary/10 px-2 py-0.5 text-[11px] font-semibold text-primary hover:bg-primary/20 transition-colors cursor-pointer disabled:opacity-50"
                           >
                             <FileText size={12} /> {item.resumeFileName}
-                          </a>
+                          </button>
                         )}
                       </div>
                     </div>
@@ -6576,6 +6574,8 @@ function HRRegistrationsPage({
         onClose={() => setDeleteRegTarget(null)}
         onConfirm={handleConfirmDeleteRegistration}
       />
+
+      <DocumentViewerModal doc={viewingResume} onClose={() => setViewingResume(null)} />
     </div>
   );
 }
@@ -6594,6 +6594,10 @@ interface ManagerAccessRequestItem {
   reviewerName?: string | null;
   requestType?: string | null;
   requestedPermissions?: string | null;
+  jobRole?: string | null;
+  age?: number | null;
+  gender?: string | null;
+  resumeFileName?: string | null;
 }
 
 function HRAccessPage() {
@@ -6602,6 +6606,8 @@ function HRAccessPage() {
   const [error, setError] = useState('');
   const [busyId, setBusyId] = useState<number | null>(null);
   const [deleteManagerTarget, setDeleteManagerTarget] = useState<ManagerAccessRequestItem | null>(null);
+  const [viewingResume, setViewingResume] = useState<LeaveAttachment | null>(null);
+  const [loadingResume, setLoadingResume] = useState(false);
 
   const refresh = () =>
     authRequest<ManagerAccessRequestItem[]>('/api/hr/manager-access/requests')
@@ -6758,6 +6764,36 @@ function HRAccessPage() {
                     <p className="mt-0.5 text-muted-foreground">
                       Employee ID: <span className="font-semibold text-foreground">{request.requesterEmployeeId || 'Not assigned'}</span>
                     </p>
+                    {request.jobRole && (
+                      <p className="mt-0.5 text-primary font-semibold">{request.jobRole}</p>
+                    )}
+                    {(request.age || request.gender) && (
+                      <p className="mt-0.5 text-muted-foreground">
+                        {request.age ? `${request.age} yrs` : ''}{request.age && request.gender ? ' · ' : ''}{request.gender || ''}
+                      </p>
+                    )}
+                    {request.resumeFileName && request.requesterUserId && (
+                      <button
+                        type="button"
+                        disabled={loadingResume}
+                        onClick={async () => {
+                          setLoadingResume(true);
+                          setError('');
+                          try {
+                            const doc = await fetchResumeAttachment(`/api/hr/users/${request.requesterUserId}/resume`, request.resumeFileName);
+                            setViewingResume(doc);
+                          } catch (err) {
+                            setError(err instanceof Error ? err.message : 'Unable to load resume.');
+                          } finally {
+                            setLoadingResume(false);
+                          }
+                        }}
+                        data-testid={`button-view-manager-request-resume-${request.id}`}
+                        className="mt-1.5 inline-flex items-center gap-1 rounded bg-primary/10 px-2 py-1 text-[11px] font-semibold text-primary hover:bg-primary/20 transition-colors cursor-pointer disabled:opacity-50"
+                      >
+                        <FileText size={12} /> {request.resumeFileName}
+                      </button>
+                    )}
                   </div>
 
                   <div>
@@ -6811,6 +6847,8 @@ function HRAccessPage() {
         onClose={() => setDeleteManagerTarget(null)}
         onConfirm={handleConfirmDeleteManager}
       />
+
+      <DocumentViewerModal doc={viewingResume} onClose={() => setViewingResume(null)} />
     </div>
   );
 }

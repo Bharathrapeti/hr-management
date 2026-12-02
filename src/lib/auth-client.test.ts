@@ -253,24 +253,37 @@ test('CSRF lifecycle and synchronization regression tests', async (t) => {
     assert.equal(getInMemoryCsrfToken(), 'fresh-forgot-token');
   });
 
-  await t.test('personal details: employee can view details and HR can update details', async () => {
+  await t.test('personal details: employee and HR can view details, HR cannot edit details (403)', async () => {
     setInMemoryCsrfToken('valid-csrf-token');
-    let putCalled = false;
-    let putPayload = '';
+    let hrGetCalled = false;
 
     globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
       const path = url.toString();
       if (path.endsWith('/api/employee/personal-details')) {
         return new Response(
           JSON.stringify({
-            id: 10,
-            fullName: 'Alex Smith',
+            userId: 10,
+            name: 'Alex Smith',
             email: 'alex@northstar.edu',
-            gender: 'Non-binary',
-            dateOfBirth: '1995-05-15',
+            gender: 'MALE',
             age: 30,
-            residentialAddress: '123 Pine St',
-            mobileNumber: '+1 555-0123',
+            jobRole: 'Software Developer',
+            resumeFileName: 'alex_resume.pdf',
+            role: 'EMPLOYEE',
+            status: 'ACTIVE',
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      if (path.endsWith('/api/hr/employees/10/personal-details') && (!init?.method || init.method === 'GET')) {
+        hrGetCalled = true;
+        return new Response(
+          JSON.stringify({
+            userId: 10,
+            name: 'Alex Smith',
+            email: 'alex@northstar.edu',
+            jobRole: 'Software Developer',
+            resumeFileName: 'alex_resume.pdf',
             role: 'EMPLOYEE',
             status: 'ACTIVE',
           }),
@@ -278,39 +291,38 @@ test('CSRF lifecycle and synchronization regression tests', async (t) => {
         );
       }
       if (path.endsWith('/api/hr/employees/10/personal-details') && init?.method === 'PUT') {
-        putCalled = true;
-        putPayload = init?.body as string;
-        const headers = new Headers(init?.headers);
-        assert.equal(headers.get('X-XSRF-TOKEN'), 'valid-csrf-token');
         return new Response(
-          JSON.stringify({ message: 'Personal details updated successfully.' }),
-          { status: 200, headers: { 'Content-Type': 'application/json' } }
+          JSON.stringify({ error: 'You are not authorized for this action.' }),
+          { status: 403, headers: { 'Content-Type': 'application/json' } }
         );
       }
       throw new Error(`Unexpected url: ${path}`);
     }) as typeof fetch;
 
-    const details = await authRequest<{ id: number; fullName: string; age: number }>('/api/employee/personal-details');
-    assert.equal(details.id, 10);
-    assert.equal(details.fullName, 'Alex Smith');
-    assert.equal(details.age, 30);
-
-    const updateRes = await authRequest<{ message: string }>(
-      '/api/hr/employees/10/personal-details',
-      {
-        method: 'PUT',
-        body: JSON.stringify({
-          fullName: 'Alex Smith',
-          gender: 'Non-binary',
-          dateOfBirth: '1995-05-15',
-          residentialAddress: '456 Oak Ave',
-          mobileNumber: '+1 555-9876',
-        }),
-      }
+    const details = await authRequest<{ userId: number; name: string; age: number; resumeFileName: string }>(
+      '/api/employee/personal-details'
     );
-    assert.equal(putCalled, true);
-    assert.match(putPayload, /456 Oak Ave/);
-    assert.equal(updateRes.message, 'Personal details updated successfully.');
+    assert.equal(details.userId, 10);
+    assert.equal(details.name, 'Alex Smith');
+    assert.equal(details.age, 30);
+    assert.equal(details.resumeFileName, 'alex_resume.pdf');
+
+    const hrDetails = await authRequest<{ userId: number; name: string; resumeFileName: string }>(
+      '/api/hr/employees/10/personal-details'
+    );
+    assert.equal(hrGetCalled, true);
+    assert.equal(hrDetails.userId, 10);
+    assert.equal(hrDetails.resumeFileName, 'alex_resume.pdf');
+
+    await assert.rejects(
+      async () => {
+        await authRequest('/api/hr/employees/10/personal-details', {
+          method: 'PUT',
+          body: JSON.stringify({ fullName: 'Alex Smith' }),
+        });
+      },
+      /You are not authorized for this action/
+    );
   });
 
   await t.test('manager approval workflow: manager can review, approve, and reject assigned registrations', async () => {

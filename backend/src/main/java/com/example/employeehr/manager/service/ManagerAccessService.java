@@ -70,17 +70,32 @@ public class ManagerAccessService {
     }
 
     public List<AccessRequest> ownRequests(long userId) {
-        return jdbc.query("""
-                SELECT r.request_id, r.status, r.submitted_at, r.reviewed_at, r.review_reason,
-                       u.user_id, u.name, u.email, u.employee_id,
-                       hr.user_id, hr.name
-                FROM manager_access_requests r
-                LEFT JOIN users u ON u.user_id = r.requesting_user_id
-                LEFT JOIN users hr ON hr.user_id = r.reviewed_by_hr_user_id
-                WHERE r.requesting_user_id = ?
-                ORDER BY r.submitted_at DESC
-                """,
-                (rs, row) -> mapAccessRequest(rs), userId);
+        try {
+            return jdbc.query("""
+                    SELECT r.request_id, r.status, r.submitted_at, r.reviewed_at, r.review_reason,
+                           u.user_id, u.name, u.email, u.employee_id,
+                           hr.user_id, hr.name,
+                           u.job_role, u.age, u.gender, u.resume_file_name
+                    FROM manager_access_requests r
+                    LEFT JOIN users u ON u.user_id = r.requesting_user_id
+                    LEFT JOIN users hr ON hr.user_id = r.reviewed_by_hr_user_id
+                    WHERE r.requesting_user_id = ?
+                    ORDER BY r.submitted_at DESC
+                    """,
+                    (rs, row) -> mapAccessRequest(rs), userId);
+        } catch (org.springframework.jdbc.BadSqlGrammarException ex) {
+            return jdbc.query("""
+                    SELECT r.request_id, r.status, r.submitted_at, r.reviewed_at, r.review_reason,
+                           u.user_id, u.name, u.email, u.employee_id,
+                           hr.user_id, hr.name
+                    FROM manager_access_requests r
+                    LEFT JOIN users u ON u.user_id = r.requesting_user_id
+                    LEFT JOIN users hr ON hr.user_id = r.reviewed_by_hr_user_id
+                    WHERE r.requesting_user_id = ?
+                    ORDER BY r.submitted_at DESC
+                    """,
+                    (rs, row) -> mapAccessRequest(rs), userId);
+        }
     }
 
     public List<EmployeeView> assignedEmployees(long managerId) {
@@ -230,6 +245,10 @@ public class ManagerAccessService {
         String requesterEmployeeId = null;
         Long reviewerHrUserId = null;
         String reviewerName = null;
+        String jobRole = null;
+        Integer age = null;
+        String gender = null;
+        String resumeFileName = null;
 
         try {
             int colCount = rs.getMetaData().getColumnCount();
@@ -239,6 +258,10 @@ public class ManagerAccessService {
             if (colCount >= 9) requesterEmployeeId = rs.getString(9);
             if (colCount >= 10 && rs.getObject(10) != null) reviewerHrUserId = rs.getLong(10);
             if (colCount >= 11) reviewerName = rs.getString(11);
+            if (colCount >= 12) jobRole = rs.getString(12);
+            if (colCount >= 13 && rs.getObject(13) != null) age = rs.getInt(13);
+            if (colCount >= 14) gender = rs.getString(14);
+            if (colCount >= 15) resumeFileName = rs.getString(15);
         } catch (Exception ignored) {}
 
         boolean isDirectSignup = reason != null && reason.contains("Manager Registration");
@@ -248,7 +271,8 @@ public class ManagerAccessService {
         return new AccessRequest(
                 id, status, submittedAt, reviewedAt, reason,
                 requesterUserId, requesterName, requesterEmail, requesterEmployeeId,
-                reviewerHrUserId, reviewerName, requestType, requestedPermissions
+                reviewerHrUserId, reviewerName, requestType, requestedPermissions,
+                jobRole, age, gender, resumeFileName
         );
     }
 
@@ -265,10 +289,23 @@ public class ManagerAccessService {
             Long reviewerHrUserId,
             String reviewerName,
             String requestType,
-            String requestedPermissions) {
+            String requestedPermissions,
+            String jobRole,
+            Integer age,
+            String gender,
+            String resumeFileName) {
+
+        public AccessRequest(long id, String status, Instant submittedAt, Instant reviewedAt, String reviewReason,
+                Long requesterUserId, String requesterName, String requesterEmail, String requesterEmployeeId,
+                Long reviewerHrUserId, String reviewerName, String requestType, String requestedPermissions) {
+            this(id, status, submittedAt, reviewedAt, reviewReason, requesterUserId, requesterName, requesterEmail,
+                    requesterEmployeeId, reviewerHrUserId, reviewerName, requestType, requestedPermissions,
+                    null, null, null, null);
+        }
 
         public AccessRequest(long id, String status, Instant submittedAt, Instant reviewedAt, String reviewReason) {
-            this(id, status, submittedAt, reviewedAt, reviewReason, null, null, null, null, null, null, null, null);
+            this(id, status, submittedAt, reviewedAt, reviewReason, null, null, null, null, null, null, null, null,
+                    null, null, null, null);
         }
     }
 
