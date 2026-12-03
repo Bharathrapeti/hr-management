@@ -11,7 +11,6 @@ import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import java.time.LocalDate;
 import java.util.List;
-import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
@@ -44,20 +43,14 @@ public class HrManagementController {
     public HrManagementService.UserView user(@PathVariable long id) { return service.user(id); }
 
     @GetMapping({"/users/{id}/resume", "/employees/{id}/resume"})
-    public ResponseEntity<byte[]> getUserResume(@PathVariable String id) {
+    public ResponseEntity<byte[]> getUserResume(
+            @PathVariable String id,
+            @RequestParam(value = "download", defaultValue = "false") boolean download) {
         var resume = service.getUserResume(id);
         if (resume == null || resume.data() == null) {
             return ResponseEntity.notFound().build();
         }
-        String contentType = resume.contentType() != null && !resume.contentType().isBlank()
-                ? resume.contentType() : "application/pdf";
-        String fileName = resume.fileName() != null && !resume.fileName().isBlank()
-                ? resume.fileName() : "resume.pdf";
-
-        return ResponseEntity.ok()
-                .header(HttpHeaders.CONTENT_TYPE, contentType)
-                .header(HttpHeaders.CONTENT_DISPOSITION, "inline; filename=\"" + fileName + "\"")
-                .body(resume.data());
+        return HrManagementService.toResumeResponseEntity(resume.fileName(), resume.contentType(), resume.data(), download);
     }
 
     @GetMapping("/employee-registrations")

@@ -498,4 +498,40 @@ class PersonalDetailsAndManagerApprovalTest {
 
         verify(jdbc, never()).update(contains("INSERT INTO manager_employee_assignments"), any(), any(), any());
     }
+
+    @Test
+    void updateOwnResumePersistsValidPdfAndRejectsUnsupportedTypes() {
+        String base64Pdf = java.util.Base64.getEncoder().encodeToString("%PDF-1.4 sample".getBytes());
+        String dataUrl = "data:application/pdf;base64," + base64Pdf;
+
+        when(jdbc.update(contains("SET resume_file_name = ?, resume_content_type = ?"),
+                eq("updated_cv.pdf"), eq("application/pdf"), eq(15L), eq(dataUrl), eq(55L)))
+                .thenReturn(1);
+
+        var result = hrService.updateOwnResume(55L, "updated_cv.pdf", "", null, dataUrl);
+
+        assertThat(result.resumeFileName()).isEqualTo("updated_cv.pdf");
+        assertThat(result.resumeContentType()).isEqualTo("application/pdf");
+        assertThat(result.resumeFileSize()).isEqualTo(15L);
+        assertThat(result.hasResume()).isTrue();
+
+        assertThatThrownBy(() -> hrService.updateOwnResume(55L, "malware.exe", "application/octet-stream", 10L, dataUrl))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("PDF, DOC, or DOCX");
+    }
+
+    @Test
+    void toResumeResponseEntityUsesAttachmentDispositionWhenDownloadIsTrue() {
+        var response = HrManagementService.toResumeResponseEntity(
+                "candidate_cv.docx",
+                null,
+                "PK-docx-bytes".getBytes(),
+                true
+        );
+
+        assertThat(response.getHeaders().getFirst("Content-Type"))
+                .isEqualTo("application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+        assertThat(response.getHeaders().getFirst("Content-Disposition"))
+                .isEqualTo("attachment; filename=\"candidate_cv.docx\"");
+    }
 }

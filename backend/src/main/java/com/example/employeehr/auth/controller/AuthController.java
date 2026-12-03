@@ -2,6 +2,7 @@ package com.example.employeehr.auth.controller;
 
 import com.example.employeehr.auth.model.AuthUser;
 import com.example.employeehr.auth.service.AuthService;
+import com.example.employeehr.hr.service.HrManagementService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
@@ -109,7 +110,10 @@ public class AuthController {
     }
 
     @GetMapping("/users/{id}/resume")
-    public ResponseEntity<byte[]> getResume(@PathVariable long id, Authentication authentication) {
+    public ResponseEntity<byte[]> getResume(
+            @PathVariable long id,
+            @RequestParam(value = "download", defaultValue = "false") boolean download,
+            Authentication authentication) {
         AuthUser currentUser = authentication != null && authentication.getPrincipal() instanceof AuthUser au ? au : null;
         if (currentUser == null) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build();
@@ -123,15 +127,7 @@ public class AuthController {
         if (fileData == null || fileData.data() == null) {
             return ResponseEntity.notFound().build();
         }
-        String contentType = fileData.contentType() != null && !fileData.contentType().isBlank()
-                ? fileData.contentType() : "application/pdf";
-        String fileName = fileData.fileName() != null && !fileData.fileName().isBlank()
-                ? fileData.fileName() : "resume.pdf";
-
-        return ResponseEntity.ok()
-                .header(HttpHeaders.CONTENT_TYPE, contentType)
-                .header(HttpHeaders.CONTENT_DISPOSITION, "inline; filename=\"" + fileName + "\"")
-                .body(fileData.data());
+        return HrManagementService.toResumeResponseEntity(fileData.fileName(), fileData.contentType(), fileData.data(), download);
     }
 
     @GetMapping("/users/{id}/resume-info")

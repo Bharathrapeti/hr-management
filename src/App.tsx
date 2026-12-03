@@ -499,7 +499,58 @@ function getUserPhoto(user?: { email?: string; id?: string | number; employeeId?
   return null;
 }
 
-async function fetchResumeAttachment(endpoint: string, fallbackName?: string | null): Promise<LeaveAttachment> {
+type ResumePayload = {
+  fileName: string;
+  contentType: string;
+  fileSize: number;
+  dataUrl: string;
+};
+
+function inferResumeMimeType(fileName: string, rawType?: string): string {
+  if (rawType && rawType.trim() && rawType.trim().toLowerCase() !== 'application/octet-stream') {
+    return rawType.trim();
+  }
+  const lower = fileName.toLowerCase();
+  if (lower.endsWith('.docx')) {
+    return 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+  }
+  if (lower.endsWith('.doc')) {
+    return 'application/msword';
+  }
+  return 'application/pdf';
+}
+
+function readResumeFile(file: File): Promise<ResumePayload> {
+  return new Promise((resolve, reject) => {
+    if (file.size > 10 * 1024 * 1024) {
+      reject(new Error('Resume file size must not exceed 10MB.'));
+      return;
+    }
+    const ext = file.name.split('.').pop()?.toLowerCase();
+    const allowedExts = ['pdf', 'doc', 'docx'];
+    if (!ext || !allowedExts.includes(ext)) {
+      reject(new Error('Please upload a PDF or DOC/DOCX document.'));
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = (event) => {
+      const dataUrl = event.target?.result as string;
+      resolve({
+        fileName: file.name,
+        contentType: inferResumeMimeType(file.name, file.type),
+        fileSize: file.size,
+        dataUrl,
+      });
+    };
+    reader.onerror = () => reject(new Error('Failed to read selected resume file.'));
+    reader.readAsDataURL(file);
+  });
+}
+
+async function fetchResumeBlob(
+  endpoint: string,
+  fallbackName?: string | null
+): Promise<{ blob: Blob; name: string; type: string }> {
   const response = await fetch(`${authBaseUrl}${endpoint}`, {
     method: 'GET',
     credentials: 'include',
@@ -517,7 +568,12 @@ async function fetchResumeAttachment(endpoint: string, fallbackName?: string | n
   const disposition = response.headers.get('Content-Disposition') || '';
   const match = /filename="?([^";]+)"?/i.exec(disposition);
   const name = match?.[1] || fallbackName || 'resume.pdf';
-  const type = response.headers.get('Content-Type') || blob.type || 'application/pdf';
+  const type = inferResumeMimeType(name, response.headers.get('Content-Type') || blob.type);
+  return { blob, name, type };
+}
+
+async function fetchResumeAttachment(endpoint: string, fallbackName?: string | null): Promise<LeaveAttachment> {
+  const { blob, name, type } = await fetchResumeBlob(endpoint, fallbackName);
   const dataUrl = await new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(reader.result as string);
@@ -532,6 +588,22 @@ async function fetchResumeAttachment(endpoint: string, fallbackName?: string | n
     dataUrl,
     uploadedAt: new Date().toISOString(),
   };
+}
+
+async function downloadResumeAttachment(endpoint: string, fallbackName?: string | null): Promise<void> {
+  const sep = endpoint.includes('?') ? '&' : '?';
+  const { blob, name } = await fetchResumeBlob(`${endpoint}${sep}download=true`, fallbackName);
+  const url = URL.createObjectURL(blob);
+  try {
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = name;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  } finally {
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
 }
 
 function DocumentViewerModal({
@@ -1314,36 +1386,17 @@ function BackendSignIn({ setRole, onSignIn }: { setRole: (role: Role) => void; o
   const update = (key: keyof typeof form, value: string) => setForm((current) => ({ ...current, [key]: value }));
   const showError = (error: unknown) => setMessage(error instanceof Error ? error.message : 'Authentication request failed.');
 
-  const handleResumeChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleResumeChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     setResumeError('');
-    if (file.size > 10 * 1024 * 1024) {
-      setResumeError('Resume file size must not exceed 10MB.');
+    try {
+      const payload = await readResumeFile(file);
+      setResume(payload);
+    } catch (err) {
+      setResumeError(err instanceof Error ? err.message : 'Failed to read selected resume file.');
       e.target.value = '';
-      return;
     }
-    const ext = file.name.split('.').pop()?.toLowerCase();
-    const allowedExts = ['pdf', 'doc', 'docx'];
-    if (ext && !allowedExts.includes(ext)) {
-      setResumeError('Please upload a PDF or DOC/DOCX document.');
-      e.target.value = '';
-      return;
-    }
-    const reader = new FileReader();
-    reader.onload = (event) => {
-      const dataUrl = event.target?.result as string;
-      setResume({
-        fileName: file.name,
-        contentType: file.type || 'application/pdf',
-        fileSize: file.size,
-        dataUrl,
-      });
-    };
-    reader.onerror = () => {
-      setResumeError('Failed to read selected resume file.');
-    };
-    reader.readAsDataURL(file);
   };
 
   const submit = async (event: FormEvent) => {
@@ -1831,16 +1884,173 @@ function ManagerAccessCard() {
   );
 }
 
+function EmployeeResumeCard({
+  currentUser,
+  onResumeUpdated,
+}: {
+  currentUser?: AuthUser | null;
+  onResumeUpdated?: (fileName: string) => void;
+}) {
+  const [resumeName, setResumeName] = useState<string | null>(currentUser?.resumeFileName || null);
+  const [viewingResume, setViewingResume] = useState<LeaveAttachment | null>(null);
+  const [busyAction, setBusyAction] = useState<'view' | 'download' | 'upload' | null>(null);
+  const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (currentUser?.resumeFileName) {
+      setResumeName(currentUser.resumeFileName);
+      return;
+    }
+    if (!currentUser?.id) return;
+    authRequest<{ resumeFileName?: string | null }>('/api/employee/personal-details')
+      .then((details) => {
+        if (details?.resumeFileName) {
+          setResumeName(details.resumeFileName);
+          onResumeUpdated?.(details.resumeFileName);
+        }
+      })
+      .catch(() => undefined);
+  }, [currentUser?.id, currentUser?.resumeFileName]);
+
+  const targetEndpoint = currentUser?.id ? `/api/auth/users/${currentUser.id}/resume` : '/api/employee/resume';
+
+  const handleUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setBusyAction('upload');
+    setFeedback(null);
+    try {
+      const payload = await readResumeFile(file);
+      await ensureCsrf();
+      const res = await authRequest<{ resumeFileName: string }>('/api/employee/resume', {
+        method: 'POST',
+        body: JSON.stringify({
+          resumeFileName: payload.fileName,
+          resumeContentType: payload.contentType,
+          resumeFileSize: payload.fileSize,
+          resumeData: payload.dataUrl,
+        }),
+      });
+      const savedName = res?.resumeFileName || payload.fileName;
+      setResumeName(savedName);
+      onResumeUpdated?.(savedName);
+      setFeedback({ type: 'success', text: 'Resume uploaded and saved to your profile.' });
+    } catch (err) {
+      setFeedback({ type: 'error', text: err instanceof Error ? err.message : 'Unable to upload resume.' });
+    } finally {
+      setBusyAction(null);
+      e.target.value = '';
+    }
+  };
+
+  const handleView = async () => {
+    setBusyAction('view');
+    setFeedback(null);
+    try {
+      const doc = await fetchResumeAttachment(targetEndpoint, resumeName);
+      setViewingResume(doc);
+    } catch (err) {
+      setFeedback({ type: 'error', text: err instanceof Error ? err.message : 'Unable to load resume.' });
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleDownload = async () => {
+    setBusyAction('download');
+    setFeedback(null);
+    try {
+      await downloadResumeAttachment(targetEndpoint, resumeName);
+    } catch (err) {
+      setFeedback({ type: 'error', text: err instanceof Error ? err.message : 'Unable to download resume.' });
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  return (
+    <div className="rounded-2xl border border-card-border bg-card p-5 shadow-sm" data-testid="card-employee-resume">
+      <div className="flex items-start justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <div className="rounded-lg bg-primary/10 p-2 text-primary"><FileText size={17} /></div>
+          <div>
+            <h2 className="font-bold text-foreground">My resume</h2>
+            <p className="text-[11px] text-muted-foreground">PDF, DOC, or DOCX (max 10MB)</p>
+          </div>
+        </div>
+        <input
+          ref={fileRef}
+          type="file"
+          accept=".pdf,.doc,.docx,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+          className="hidden"
+          data-testid="input-dashboard-upload-resume"
+          onChange={handleUpload}
+        />
+        <Button
+          type="button"
+          variant="secondary"
+          className="px-2.5 py-1.5 text-xs shrink-0"
+          disabled={busyAction !== null}
+          testId="button-dashboard-upload-resume"
+          onClick={() => fileRef.current?.click()}
+        >
+          <UploadCloud size={14} /> {busyAction === 'upload' ? 'Uploading…' : resumeName ? 'Replace' : 'Upload'}
+        </Button>
+      </div>
+
+      <div className="mt-3 rounded-xl border border-border/70 bg-muted/20 px-3 py-2.5 flex items-center justify-between gap-2">
+        <span className="truncate text-xs font-medium text-foreground" data-testid="text-dashboard-resume-name">
+          {resumeName || 'No resume uploaded yet'}
+        </span>
+      </div>
+
+      {resumeName && (
+        <div className="mt-3 flex flex-wrap gap-2">
+          <Button
+            type="button"
+            variant="secondary"
+            className="flex-1 px-3 py-1.5 text-xs"
+            disabled={busyAction !== null}
+            testId="button-dashboard-view-resume"
+            onClick={handleView}
+          >
+            <Eye size={13} /> {busyAction === 'view' ? 'Opening…' : 'View'}
+          </Button>
+          <Button
+            type="button"
+            className="flex-1 px-3 py-1.5 text-xs"
+            disabled={busyAction !== null}
+            testId="button-dashboard-download-resume"
+            onClick={handleDownload}
+          >
+            <Download size={13} /> {busyAction === 'download' ? 'Downloading…' : 'Download'}
+          </Button>
+        </div>
+      )}
+
+      {feedback && (
+        <p className={cx('mt-3 text-xs font-semibold', feedback.type === 'success' ? 'text-emerald-700' : 'text-rose-600')}>
+          {feedback.text}
+        </p>
+      )}
+      <DocumentViewerModal doc={viewingResume} onClose={() => setViewingResume(null)} />
+    </div>
+  );
+}
+
 function EmployeeDashboard({
   employees,
   attendance,
   leaves,
   currentUser,
+  onResumeUpdated,
 }: {
   employees: Employee[];
   attendance: Attendance[];
   leaves: LeaveRequest[];
   currentUser?: AuthUser | null;
+  onResumeUpdated?: (fileName: string) => void;
 }) {
   const employee = getActiveEmployee(currentUser, employees);
   if (!employee) {
@@ -1950,6 +2160,7 @@ function EmployeeDashboard({
           )}
         </div>
         <div className="space-y-6">
+          <EmployeeResumeCard currentUser={currentUser} onResumeUpdated={onResumeUpdated} />
           <ManagerAccessCard />
           <div className="rounded-2xl border border-card-border bg-card p-5 shadow-sm">
             <div className="flex items-center gap-2">
@@ -2481,7 +2692,7 @@ function EmployeeLeave({
   );
 }
 
-function EmployeeProfile({ role, employees, setEmployees, currentUser }: { role?: Role; employees: Employee[]; setEmployees?: (value: Employee[] | ((prev: Employee[]) => Employee[])) => void; currentUser?: AuthUser | null }) {
+function EmployeeProfile({ role, employees, setEmployees, currentUser, onResumeUpdated }: { role?: Role; employees: Employee[]; setEmployees?: (value: Employee[] | ((prev: Employee[]) => Employee[])) => void; currentUser?: AuthUser | null; onResumeUpdated?: (fileName: string) => void }) {
   const currentEmployee = getActiveEmployee(currentUser, employees);
   const [details, setDetails] = useState<PersonalDetails | null>(null);
   const [corrections, setCorrections] = useState<CorrectionRequest[]>([]);
@@ -2520,7 +2731,10 @@ function EmployeeProfile({ role, employees, setEmployees, currentUser }: { role?
   const [showPhotoModal, setShowPhotoModal] = useState(false);
   const [viewingResume, setViewingResume] = useState<LeaveAttachment | null>(null);
   const [loadingResume, setLoadingResume] = useState(false);
+  const [downloadingResume, setDownloadingResume] = useState(false);
+  const [uploadingResume, setUploadingResume] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const resumeInputRef = useRef<HTMLInputElement>(null);
 
   const loadData = async () => {
     try {
@@ -2754,6 +2968,50 @@ function EmployeeProfile({ role, employees, setEmployees, currentUser }: { role?
       setError(err instanceof Error ? err.message : 'Unable to load resume document.');
     } finally {
       setLoadingResume(false);
+    }
+  };
+
+  const handleDownloadMyResume = async () => {
+    setDownloadingResume(true);
+    setError('');
+    try {
+      const targetUrl = currentUser?.id ? `/api/auth/users/${currentUser.id}/resume` : '/api/employee/resume';
+      await downloadResumeAttachment(targetUrl, effectiveResumeName);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to download resume document.');
+    } finally {
+      setDownloadingResume(false);
+    }
+  };
+
+  const handleUploadMyResume = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploadingResume(true);
+    setError('');
+    setSuccessMessage('');
+    try {
+      const payload = await readResumeFile(file);
+      await ensureCsrf();
+      const res = await authRequest<{ resumeFileName: string }>('/api/employee/resume', {
+        method: 'POST',
+        body: JSON.stringify({
+          resumeFileName: payload.fileName,
+          resumeContentType: payload.contentType,
+          resumeFileSize: payload.fileSize,
+          resumeData: payload.dataUrl,
+        }),
+      });
+      const savedName = res?.resumeFileName || payload.fileName;
+      setDetails((prev) => (prev ? { ...prev, resumeFileName: savedName } : prev));
+      onResumeUpdated?.(savedName);
+      setSuccessMessage('Resume uploaded and saved to your profile.');
+      window.setTimeout(() => setSuccessMessage(''), 4000);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to upload resume.');
+    } finally {
+      setUploadingResume(false);
+      e.target.value = '';
     }
   };
 
@@ -3279,23 +3537,53 @@ function EmployeeProfile({ role, employees, setEmployees, currentUser }: { role?
             {/* Resume Document */}
             <div className={effectiveAge === null ? '' : 'sm:col-span-2'}>
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-2">
-                Resume Document
+                Resume Document (PDF, DOC, DOCX - max 10MB)
               </label>
-              <div className="h-12 w-full rounded-xl px-4 flex items-center justify-between gap-3 text-sm bg-[#f8fafc]/70 dark:bg-muted/20 border border-slate-100 dark:border-border/40">
+              <div className="min-h-12 w-full rounded-xl px-4 py-2 flex flex-wrap items-center justify-between gap-2 text-sm bg-[#f8fafc]/70 dark:bg-muted/20 border border-slate-100 dark:border-border/40">
                 <span className="truncate text-xs font-medium text-slate-600 dark:text-slate-400" data-testid="text-profile-resume-name">
                   {effectiveResumeName || 'No resume uploaded'}
                 </span>
-                {effectiveResumeName && (
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  <input
+                    ref={resumeInputRef}
+                    type="file"
+                    accept=".pdf,.doc,.docx,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                    className="hidden"
+                    data-testid="input-upload-my-resume"
+                    onChange={handleUploadMyResume}
+                  />
+                  {effectiveResumeName && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={handleOpenMyResume}
+                        disabled={loadingResume || downloadingResume || uploadingResume}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 disabled:opacity-60 text-white text-xs font-semibold px-3 py-1.5 transition-colors cursor-pointer shrink-0"
+                        data-testid="button-view-my-resume"
+                      >
+                        <Eye size={13} /> {loadingResume ? 'Opening…' : 'View'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleDownloadMyResume}
+                        disabled={loadingResume || downloadingResume || uploadingResume}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white text-xs font-semibold px-3 py-1.5 transition-colors cursor-pointer shrink-0"
+                        data-testid="button-download-my-resume"
+                      >
+                        <Download size={13} /> {downloadingResume ? 'Downloading…' : 'Download'}
+                      </button>
+                    </>
+                  )}
                   <button
                     type="button"
-                    onClick={handleOpenMyResume}
-                    disabled={loadingResume}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 disabled:opacity-60 text-white text-xs font-semibold px-3 py-1.5 transition-colors cursor-pointer shrink-0"
-                    data-testid="button-view-my-resume"
+                    onClick={() => resumeInputRef.current?.click()}
+                    disabled={loadingResume || downloadingResume || uploadingResume}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-border bg-white dark:bg-card hover:bg-slate-50 dark:hover:bg-muted disabled:opacity-60 text-foreground text-xs font-semibold px-3 py-1.5 transition-colors cursor-pointer shrink-0"
+                    data-testid="button-upload-my-resume"
                   >
-                    <FileText size={13} /> {loadingResume ? 'Opening…' : 'View Resume'}
+                    <UploadCloud size={13} /> {uploadingResume ? 'Uploading…' : effectiveResumeName ? 'Replace Resume' : 'Upload Resume'}
                   </button>
-                )}
+                </div>
               </div>
             </div>
           </div>
@@ -3673,6 +3961,19 @@ function HREmployees({ employees, setEmployees }: { employees: Employee[]; setEm
     }
   };
 
+  const handleDownloadEmployeeResume = async (userId: number, fileName?: string | null) => {
+    if (!userId) return;
+    setLoadingResume(true);
+    setDetailsError('');
+    try {
+      await downloadResumeAttachment(`/api/hr/users/${userId}/resume`, fileName);
+    } catch (err) {
+      setDetailsError(err instanceof Error ? err.message : 'Unable to download employee resume.');
+    } finally {
+      setLoadingResume(false);
+    }
+  };
+
   const filtered = employees.filter((employee) => (filter === 'All' || employee.status === filter) && `${employee.name} ${employee.department} ${employee.email}`.toLowerCase().includes(query.toLowerCase()));
   const toggle = async (id: string) => {
     const emp = employees.find((e) => e.id === id);
@@ -3845,15 +4146,26 @@ function HREmployees({ employees, setEmployees }: { employees: Employee[]; setEm
                 </div>
               </div>
               {selectedUserResumeName && selectedUser.id > 0 && (
-                <button
-                  type="button"
-                  disabled={loadingResume}
-                  onClick={() => handleOpenEmployeeResume(selectedUser.id, selectedUserResumeName)}
-                  data-testid="link-employee-resume"
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-primary/10 hover:bg-primary/20 text-primary px-3 py-1.5 text-xs font-semibold transition-colors shrink-0 cursor-pointer disabled:opacity-50"
-                >
-                  <Eye size={13} /> {loadingResume ? 'Opening…' : 'View Resume'}
-                </button>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    disabled={loadingResume}
+                    onClick={() => handleOpenEmployeeResume(selectedUser.id, selectedUserResumeName)}
+                    data-testid="link-employee-resume"
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-primary/10 hover:bg-primary/20 text-primary px-3 py-1.5 text-xs font-semibold transition-colors shrink-0 cursor-pointer disabled:opacity-50"
+                  >
+                    <Eye size={13} /> {loadingResume ? 'Opening…' : 'View Resume'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={loadingResume}
+                    onClick={() => handleDownloadEmployeeResume(selectedUser.id, selectedUserResumeName)}
+                    data-testid="button-download-employee-details-resume"
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white px-3 py-1.5 text-xs font-semibold transition-colors shrink-0 cursor-pointer disabled:opacity-50"
+                  >
+                    <Download size={13} /> Download
+                  </button>
+                </div>
               )}
             </div>
           </div>
@@ -3957,6 +4269,7 @@ function HREmployees({ employees, setEmployees }: { employees: Employee[]; setEm
                 <th className="py-3 font-medium">Role</th>
                 <th className="py-3 font-medium">Joined</th>
                 <th className="py-3 font-medium">Status</th>
+                <th className="py-3 font-medium">Resume</th>
                 <th className="px-5 py-3 text-right font-medium">Action</th>
               </tr>
             </thead>
@@ -3980,18 +4293,39 @@ function HREmployees({ employees, setEmployees }: { employees: Employee[]; setEm
                   <td className="py-4">
                     <Badge tone={statusTone(employee.status)}>{employee.status}</Badge>
                   </td>
+                  <td className="py-4">
+                    {backendMatch?.resumeFileName ? (
+                      <div className="flex flex-col gap-1 items-start">
+                        <span className="max-w-[150px] truncate text-xs font-medium text-foreground" title={backendMatch.resumeFileName}>
+                          {backendMatch.resumeFileName}
+                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            data-testid={`button-view-resume-${employee.id}`}
+                            disabled={loadingResume}
+                            onClick={() => handleOpenEmployeeResume(backendMatch.id, backendMatch.resumeFileName)}
+                            className="inline-flex items-center gap-1 rounded bg-primary/10 px-2 py-0.5 text-[11px] font-semibold text-primary hover:bg-primary/20 transition-colors cursor-pointer disabled:opacity-50"
+                          >
+                            <Eye size={11} /> View
+                          </button>
+                          <button
+                            type="button"
+                            data-testid={`button-download-resume-${employee.id}`}
+                            disabled={loadingResume}
+                            onClick={() => handleDownloadEmployeeResume(backendMatch.id, backendMatch.resumeFileName)}
+                            className="inline-flex items-center gap-1 rounded bg-emerald-500/15 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/25 transition-colors cursor-pointer disabled:opacity-50"
+                          >
+                            <Download size={11} /> Download
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <span className="text-xs text-muted-foreground">No resume</span>
+                    )}
+                  </td>
                   <td className="px-5 py-4 text-right">
                     <div className="flex items-center justify-end gap-2">
-                      {backendMatch?.resumeFileName && (
-                        <Button
-                          testId={`button-view-resume-${employee.id}`}
-                          variant="ghost"
-                          className="px-2.5 text-xs text-primary"
-                          onClick={() => handleOpenEmployeeResume(backendMatch.id, backendMatch.resumeFileName)}
-                        >
-                          <FileText size={13} /> Resume
-                        </Button>
-                      )}
                       <Button
                         testId={`button-view-details-${employee.id}`}
                         variant="secondary"
@@ -4189,6 +4523,18 @@ function HRManagers({ employees, setEmployees }: { employees: Employee[]; setEmp
       setViewingResume(doc);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to load manager resume.');
+    } finally {
+      setLoadingResume(false);
+    }
+  };
+
+  const handleDownloadManagerResume = async (managerId: number | string, fileName?: string | null) => {
+    setLoadingResume(true);
+    setError('');
+    try {
+      await downloadResumeAttachment(`/api/hr/users/${managerId}/resume`, fileName);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to download manager resume.');
     } finally {
       setLoadingResume(false);
     }
@@ -4611,15 +4957,26 @@ function HRManagers({ employees, setEmployees }: { employees: Employee[]; setEmp
                 </div>
               </div>
               {selectedManagerResumeName && (
-                <button
-                  type="button"
-                  disabled={loadingResume}
-                  onClick={() => handleOpenManagerResume(selectedManager.id, selectedManagerResumeName)}
-                  data-testid="link-manager-resume"
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-primary/10 hover:bg-primary/20 text-primary px-3 py-1.5 text-xs font-semibold transition-colors shrink-0 cursor-pointer disabled:opacity-50"
-                >
-                  <Eye size={13} /> {loadingResume ? 'Opening…' : 'View Resume'}
-                </button>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    disabled={loadingResume}
+                    onClick={() => handleOpenManagerResume(selectedManager.id, selectedManagerResumeName)}
+                    data-testid="link-manager-resume"
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-primary/10 hover:bg-primary/20 text-primary px-3 py-1.5 text-xs font-semibold transition-colors shrink-0 cursor-pointer disabled:opacity-50"
+                  >
+                    <Eye size={13} /> {loadingResume ? 'Opening…' : 'View Resume'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={loadingResume}
+                    onClick={() => handleDownloadManagerResume(selectedManager.id, selectedManagerResumeName)}
+                    data-testid="button-download-manager-details-resume"
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white px-3 py-1.5 text-xs font-semibold transition-colors shrink-0 cursor-pointer disabled:opacity-50"
+                  >
+                    <Download size={13} /> Download
+                  </button>
+                </div>
               )}
             </div>
           </div>
@@ -4925,14 +5282,24 @@ function HRManagers({ employees, setEmployees }: { employees: Employee[]; setEmp
                   <td className="px-5 py-4 text-right">
                     <div className="flex items-center justify-end gap-1.5">
                       {mgr.resumeFileName && (
-                        <Button
-                          testId={`button-view-resume-${mgr.id}`}
-                          variant="ghost"
-                          className="px-2.5 text-xs text-primary"
-                          onClick={() => handleOpenManagerResume(mgr.id, mgr.resumeFileName)}
-                        >
-                          <FileText size={13} /> Resume
-                        </Button>
+                        <>
+                          <Button
+                            testId={`button-view-resume-${mgr.id}`}
+                            variant="ghost"
+                            className="px-2.5 text-xs text-primary"
+                            onClick={() => handleOpenManagerResume(mgr.id, mgr.resumeFileName)}
+                          >
+                            <Eye size={13} /> View
+                          </Button>
+                          <Button
+                            testId={`button-download-resume-${mgr.id}`}
+                            variant="ghost"
+                            className="px-2.5 text-xs text-emerald-700 dark:text-emerald-300"
+                            onClick={() => handleDownloadManagerResume(mgr.id, mgr.resumeFileName)}
+                          >
+                            <Download size={13} /> Download
+                          </Button>
+                        </>
                       )}
                       <Button
                         testId={`button-view-details-${mgr.id}`}
@@ -6247,26 +6614,47 @@ function HRRegistrationsPage({
                           </p>
                         )}
                         {item.resumeFileName && (
-                          <button
-                            type="button"
-                            disabled={loadingResume}
-                            onClick={async () => {
-                              setLoadingResume(true);
-                              setError('');
-                              try {
-                                const doc = await fetchResumeAttachment(`/api/hr/users/${item.id}/resume`, item.resumeFileName);
-                                setViewingResume(doc);
-                              } catch (err) {
-                                setError(err instanceof Error ? err.message : 'Unable to load resume.');
-                              } finally {
-                                setLoadingResume(false);
-                              }
-                            }}
-                            data-testid={`link-resume-${item.id}`}
-                            className="mt-1 inline-flex items-center gap-1 rounded bg-primary/10 px-2 py-0.5 text-[11px] font-semibold text-primary hover:bg-primary/20 transition-colors cursor-pointer disabled:opacity-50"
-                          >
-                            <FileText size={12} /> {item.resumeFileName}
-                          </button>
+                          <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                            <button
+                              type="button"
+                              disabled={loadingResume}
+                              onClick={async () => {
+                                setLoadingResume(true);
+                                setError('');
+                                try {
+                                  const doc = await fetchResumeAttachment(`/api/hr/users/${item.id}/resume`, item.resumeFileName);
+                                  setViewingResume(doc);
+                                } catch (err) {
+                                  setError(err instanceof Error ? err.message : 'Unable to load resume.');
+                                } finally {
+                                  setLoadingResume(false);
+                                }
+                              }}
+                              data-testid={`link-resume-${item.id}`}
+                              className="inline-flex items-center gap-1 rounded bg-primary/10 px-2 py-0.5 text-[11px] font-semibold text-primary hover:bg-primary/20 transition-colors cursor-pointer disabled:opacity-50"
+                            >
+                              <FileText size={12} /> {item.resumeFileName}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={loadingResume}
+                              onClick={async () => {
+                                setLoadingResume(true);
+                                setError('');
+                                try {
+                                  await downloadResumeAttachment(`/api/hr/users/${item.id}/resume`, item.resumeFileName);
+                                } catch (err) {
+                                  setError(err instanceof Error ? err.message : 'Unable to download resume.');
+                                } finally {
+                                  setLoadingResume(false);
+                                }
+                              }}
+                              data-testid={`button-download-registration-resume-${item.id}`}
+                              className="inline-flex items-center gap-1 rounded bg-emerald-500/15 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/25 transition-colors cursor-pointer disabled:opacity-50"
+                            >
+                              <Download size={11} /> Download
+                            </button>
+                          </div>
                         )}
                       </div>
                     </div>
@@ -6773,26 +7161,47 @@ function HRAccessPage() {
                       </p>
                     )}
                     {request.resumeFileName && request.requesterUserId && (
-                      <button
-                        type="button"
-                        disabled={loadingResume}
-                        onClick={async () => {
-                          setLoadingResume(true);
-                          setError('');
-                          try {
-                            const doc = await fetchResumeAttachment(`/api/hr/users/${request.requesterUserId}/resume`, request.resumeFileName);
-                            setViewingResume(doc);
-                          } catch (err) {
-                            setError(err instanceof Error ? err.message : 'Unable to load resume.');
-                          } finally {
-                            setLoadingResume(false);
-                          }
-                        }}
-                        data-testid={`button-view-manager-request-resume-${request.id}`}
-                        className="mt-1.5 inline-flex items-center gap-1 rounded bg-primary/10 px-2 py-1 text-[11px] font-semibold text-primary hover:bg-primary/20 transition-colors cursor-pointer disabled:opacity-50"
-                      >
-                        <FileText size={12} /> {request.resumeFileName}
-                      </button>
+                      <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={loadingResume}
+                          onClick={async () => {
+                            setLoadingResume(true);
+                            setError('');
+                            try {
+                              const doc = await fetchResumeAttachment(`/api/hr/users/${request.requesterUserId}/resume`, request.resumeFileName);
+                              setViewingResume(doc);
+                            } catch (err) {
+                              setError(err instanceof Error ? err.message : 'Unable to load resume.');
+                            } finally {
+                              setLoadingResume(false);
+                            }
+                          }}
+                          data-testid={`button-view-manager-request-resume-${request.id}`}
+                          className="inline-flex items-center gap-1 rounded bg-primary/10 px-2 py-1 text-[11px] font-semibold text-primary hover:bg-primary/20 transition-colors cursor-pointer disabled:opacity-50"
+                        >
+                          <FileText size={12} /> {request.resumeFileName}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={loadingResume}
+                          onClick={async () => {
+                            setLoadingResume(true);
+                            setError('');
+                            try {
+                              await downloadResumeAttachment(`/api/hr/users/${request.requesterUserId}/resume`, request.resumeFileName);
+                            } catch (err) {
+                              setError(err instanceof Error ? err.message : 'Unable to download resume.');
+                            } finally {
+                              setLoadingResume(false);
+                            }
+                          }}
+                          data-testid={`button-download-manager-request-resume-${request.id}`}
+                          className="inline-flex items-center gap-1 rounded bg-emerald-500/15 px-2 py-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/25 transition-colors cursor-pointer disabled:opacity-50"
+                        >
+                          <Download size={11} /> Download
+                        </button>
+                      </div>
                     )}
                   </div>
 
@@ -6979,7 +7388,11 @@ function AppContent() {
     return <Shell role={role} setRole={setRole} onSignOut={signOut} currentUser={currentUser}>{component}</Shell>;
   };
 
-  return <Switch><Route path="/"><BackendSignIn setRole={setRole} onSignIn={signIn} /></Route><Route path="/employee/dashboard">{page(<EmployeeDashboard employees={employees} attendance={attendance} leaves={leaves} currentUser={currentUser} />)}</Route><Route path="/employee/attendance">{page(<EmployeeAttendance attendance={attendance} setAttendance={setAttendance} currentUser={currentUser} employees={employees} />)}</Route><Route path="/employee/leave">{page(<EmployeeLeave leaves={leaves} setLeaves={setLeaves} currentUser={currentUser} employees={employees} />)}</Route><Route path="/employee/profile">{page(<EmployeeProfile role={role} employees={employees} setEmployees={setEmployees} currentUser={currentUser} />)}</Route><Route path="/manager/dashboard">{page(<ManagerDashboard leaves={leaves} setLeaves={setLeaves} />)}</Route><Route path="/manager/leave-review">{page(<ManagerLeaveReview leaves={leaves} setLeaves={setLeaves} />)}</Route><Route path="/hr/dashboard">{hrPage(<HRDashboard employees={employees} attendance={attendance} leaves={leaves} />)}</Route><Route path="/hr/registrations">{hrPage(<HRRegistrationsPage setEmployees={setEmployees} />)}</Route><Route path="/hr/employees">{hrPage(<HREmployees employees={employees} setEmployees={setEmployees} />)}</Route><Route path="/hr/managers">{hrPage(<HRManagers employees={employees} setEmployees={setEmployees} />)}</Route><Route path="/hr/access">{hrPage(<HRAccessPage />)}</Route><Route path="/hr/leave-requests">{hrPage(<HRLeaveRequests leaves={leaves} setLeaves={setLeaves} />)}</Route><Route path="/hr/attendance">{hrPage(<HRAttendance attendance={attendance} employees={employees} />)}</Route><Route path="/hr/reports">{hrPage(<HRReports attendance={attendance} leaves={leaves} />)}</Route><Route path="/settings">{page(<SettingsPage role={role} currentUser={currentUser} setEmployees={setEmployees} />)}</Route><Route><BackendSignIn setRole={setRole} onSignIn={signIn} /></Route></Switch>;
+  const handleCurrentUserResumeUpdated = (fileName: string) => {
+    setCurrentUser((prev) => (prev ? { ...prev, resumeFileName: fileName } : prev));
+  };
+
+  return <Switch><Route path="/"><BackendSignIn setRole={setRole} onSignIn={signIn} /></Route><Route path="/employee/dashboard">{page(<EmployeeDashboard employees={employees} attendance={attendance} leaves={leaves} currentUser={currentUser} onResumeUpdated={handleCurrentUserResumeUpdated} />)}</Route><Route path="/employee/attendance">{page(<EmployeeAttendance attendance={attendance} setAttendance={setAttendance} currentUser={currentUser} employees={employees} />)}</Route><Route path="/employee/leave">{page(<EmployeeLeave leaves={leaves} setLeaves={setLeaves} currentUser={currentUser} employees={employees} />)}</Route><Route path="/employee/profile">{page(<EmployeeProfile role={role} employees={employees} setEmployees={setEmployees} currentUser={currentUser} onResumeUpdated={handleCurrentUserResumeUpdated} />)}</Route><Route path="/manager/dashboard">{page(<ManagerDashboard leaves={leaves} setLeaves={setLeaves} />)}</Route><Route path="/manager/leave-review">{page(<ManagerLeaveReview leaves={leaves} setLeaves={setLeaves} />)}</Route><Route path="/hr/dashboard">{hrPage(<HRDashboard employees={employees} attendance={attendance} leaves={leaves} />)}</Route><Route path="/hr/registrations">{hrPage(<HRRegistrationsPage setEmployees={setEmployees} />)}</Route><Route path="/hr/employees">{hrPage(<HREmployees employees={employees} setEmployees={setEmployees} />)}</Route><Route path="/hr/managers">{hrPage(<HRManagers employees={employees} setEmployees={setEmployees} />)}</Route><Route path="/hr/access">{hrPage(<HRAccessPage />)}</Route><Route path="/hr/leave-requests">{hrPage(<HRLeaveRequests leaves={leaves} setLeaves={setLeaves} />)}</Route><Route path="/hr/attendance">{hrPage(<HRAttendance attendance={attendance} employees={employees} />)}</Route><Route path="/hr/reports">{hrPage(<HRReports attendance={attendance} leaves={leaves} />)}</Route><Route path="/settings">{page(<SettingsPage role={role} currentUser={currentUser} setEmployees={setEmployees} />)}</Route><Route><BackendSignIn setRole={setRole} onSignIn={signIn} /></Route></Switch>;
 }
 function Router() { return <ErrorBoundary resetKey={window.location.pathname}><AppContent /></ErrorBoundary>; }
 function App() { return <QueryClientProvider client={queryClient}><TooltipProvider><WouterRouter base={import.meta.env.BASE_URL.replace(/\/$/, '')}><Router /></WouterRouter><Toaster /></TooltipProvider></QueryClientProvider>; }

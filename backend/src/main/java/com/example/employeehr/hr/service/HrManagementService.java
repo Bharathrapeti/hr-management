@@ -8,6 +8,8 @@ import java.time.LocalDate;
 import java.time.Period;
 import java.util.List;
 import org.springframework.dao.DuplicateKeyException;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.BadSqlGrammarException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
@@ -342,23 +344,107 @@ public class HrManagementService {
                         String type = rs.getString(2);
                         String rawData = rs.getString(3);
                         if (rawData == null || rawData.isBlank()) return null;
-                        byte[] bytes;
-                        if (rawData.contains(",")) {
-                            String base64 = rawData.substring(rawData.indexOf(",") + 1).trim();
-                            bytes = java.util.Base64.getMimeDecoder().decode(base64);
-                        } else {
-                            try {
-                                bytes = java.util.Base64.getMimeDecoder().decode(rawData.trim());
-                            } catch (Exception e) {
-                                bytes = rawData.getBytes(java.nio.charset.StandardCharsets.UTF_8);
-                            }
-                        }
-                        return new UserResume(name, type, bytes);
+                        byte[] bytes = decodeResumeBytes(rawData);
+                        return new UserResume(name, inferResumeContentType(name, type), bytes);
                     }, userId);
             return list.isEmpty() ? null : list.getFirst();
         } catch (Exception ex) {
             return null;
         }
+    }
+
+    @Transactional
+    public ResumeUploadView updateOwnResume(long userId, String fileName, String contentType, Long fileSize, String resumeData) {
+        if (fileName == null || fileName.isBlank()) {
+            throw new IllegalArgumentException("Resume file name is required.");
+        }
+        if (resumeData == null || resumeData.isBlank()) {
+            throw new IllegalArgumentException("Resume file data is required.");
+        }
+        String cleanName = fileName.trim();
+        if (cleanName.length() > 255) {
+            cleanName = cleanName.substring(0, 255);
+        }
+        String lowerName = cleanName.toLowerCase();
+        if (!lowerName.endsWith(".pdf") && !lowerName.endsWith(".doc") && !lowerName.endsWith(".docx")) {
+            throw new IllegalArgumentException("Please upload a PDF, DOC, or DOCX resume.");
+        }
+
+        byte[] decoded;
+        try {
+            decoded = decodeBase64Payload(resumeData);
+        } catch (IllegalArgumentException ex) {
+            throw new IllegalArgumentException("Invalid resume file encoding.");
+        }
+        if (decoded.length == 0) {
+            throw new IllegalArgumentException("Uploaded resume file is empty.");
+        }
+        if (decoded.length > 10 * 1024 * 1024) {
+            throw new IllegalArgumentException("Resume file size must not exceed 10MB.");
+        }
+
+        String cleanType = inferResumeContentType(cleanName, contentType);
+        if (cleanType.length() > 100) {
+            cleanType = cleanType.substring(0, 100);
+        }
+        long effectiveSize = (fileSize != null && fileSize > 0) ? fileSize : decoded.length;
+
+        int updated = jdbc.update(
+                "UPDATE users SET resume_file_name = ?, resume_content_type = ?, resume_file_size = ?, resume_data = ?, updated_at = UTC_TIMESTAMP() WHERE user_id = ?",
+                cleanName, cleanType, effectiveSize, resumeData, userId);
+        if (updated == 0) {
+            throw new IllegalArgumentException("User not found.");
+        }
+        return new ResumeUploadView(cleanName, cleanType, effectiveSize, true);
+    }
+
+    public static byte[] decodeBase64Payload(String rawData) {
+        String payload = rawData.contains(",")
+                ? rawData.substring(rawData.indexOf(",") + 1).trim()
+                : rawData.trim();
+        return java.util.Base64.getMimeDecoder().decode(payload);
+    }
+
+    public static byte[] decodeResumeBytes(String rawData) {
+        if (rawData.contains(",")) {
+            return decodeBase64Payload(rawData);
+        }
+        try {
+            return java.util.Base64.getMimeDecoder().decode(rawData.trim());
+        } catch (Exception e) {
+            return rawData.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        }
+    }
+
+    public static String inferResumeContentType(String fileName, String rawContentType) {
+        if (rawContentType != null && !rawContentType.isBlank()
+                && !"application/octet-stream".equalsIgnoreCase(rawContentType.trim())) {
+            return rawContentType.trim();
+        }
+        if (fileName != null) {
+            String lower = fileName.toLowerCase();
+            if (lower.endsWith(".docx")) {
+                return "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+            }
+            if (lower.endsWith(".doc")) {
+                return "application/msword";
+            }
+        }
+        return "application/pdf";
+    }
+
+    public static ResponseEntity<byte[]> toResumeResponseEntity(String fileName, String contentType, byte[] data, boolean download) {
+        if (data == null) {
+            return ResponseEntity.notFound().build();
+        }
+        String resolvedType = inferResumeContentType(fileName, contentType);
+        String resolvedName = (fileName != null && !fileName.isBlank() ? fileName.trim() : "resume.pdf")
+                .replaceAll("[\\r\\n\"\\\\]", "_");
+        String dispositionType = download ? "attachment" : "inline";
+        return ResponseEntity.ok()
+                .header(HttpHeaders.CONTENT_TYPE, resolvedType)
+                .header(HttpHeaders.CONTENT_DISPOSITION, dispositionType + "; filename=\"" + resolvedName + "\"")
+                .body(data);
     }
 
     private PersonalDetailsView fallbackPersonalDetails(long userId) {
@@ -1204,4 +1290,5 @@ public class HrManagementService {
         }
     }
     public record CorrectionRequestView(long requestId, long employeeUserId, String employeeName, String employeeEmail, String requestedChanges, String status, Instant createdAt, Long resolvedByHrUserId, String resolverName, Instant resolvedAt, String resolutionNote) {}
+    public record ResumeUploadView(String resumeFileName, String resumeContentType, Long resumeFileSize, boolean hasResume) {}
 }

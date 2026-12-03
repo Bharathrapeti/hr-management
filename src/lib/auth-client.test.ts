@@ -877,4 +877,50 @@ test('CSRF lifecycle and synchronization regression tests', async (t) => {
     const disposition = res.headers.get('Content-Disposition');
     assert.ok(disposition?.includes('alex_rawles_resume.pdf'));
   });
+
+  await t.test('Employee self-resume upload and direct download endpoints', async () => {
+    setInMemoryCsrfToken('mock-csrf-token');
+    let uploadedPayload: Record<string, unknown> | null = null;
+
+    globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+      const path = url.toString();
+      if (path.endsWith('/api/employee/resume') && init?.method === 'POST') {
+        uploadedPayload = JSON.parse(String(init.body));
+        return new Response(JSON.stringify({
+          resumeFileName: uploadedPayload?.resumeFileName,
+          resumeContentType: uploadedPayload?.resumeContentType,
+          resumeFileSize: uploadedPayload?.resumeFileSize,
+          hasResume: true,
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (path.includes('/api/employee/resume?download=true')) {
+        return new Response(new Uint8Array([0x25, 0x50, 0x44, 0x46]), {
+          status: 200,
+          headers: {
+            'Content-Type': 'application/pdf',
+            'Content-Disposition': 'attachment; filename="my_new_resume.pdf"',
+          },
+        });
+      }
+      throw new Error(`Unexpected endpoint: ${path}`);
+    }) as typeof fetch;
+
+    const uploaded = await authRequest<{ resumeFileName: string; hasResume: boolean }>('/api/employee/resume', {
+      method: 'POST',
+      body: JSON.stringify({
+        resumeFileName: 'my_new_resume.pdf',
+        resumeContentType: 'application/pdf',
+        resumeFileSize: 2048,
+        resumeData: 'data:application/pdf;base64,JVBERi0xLjQK',
+      }),
+    });
+
+    assert.equal(uploaded.resumeFileName, 'my_new_resume.pdf');
+    assert.equal(uploaded.hasResume, true);
+    assert.equal(uploadedPayload?.resumeFileName, 'my_new_resume.pdf');
+
+    const dlRes = await fetch('http://localhost:8080/api/employee/resume?download=true');
+    assert.equal(dlRes.status, 200);
+    assert.equal(dlRes.headers.get('Content-Disposition'), 'attachment; filename="my_new_resume.pdf"');
+  });
 });

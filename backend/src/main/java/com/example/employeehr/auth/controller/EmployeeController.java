@@ -7,7 +7,6 @@ import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 import java.util.List;
-import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
@@ -34,21 +33,28 @@ public class EmployeeController {
     }
 
     @GetMapping("/resume")
-    public ResponseEntity<byte[]> myResume(Authentication authentication) {
+    public ResponseEntity<byte[]> myResume(
+            @RequestParam(value = "download", defaultValue = "false") boolean download,
+            Authentication authentication) {
         AuthUser user = (AuthUser) authentication.getPrincipal();
         var resume = hrManagementService.getUserResume(String.valueOf(user.id()));
         if (resume == null || resume.data() == null) {
             return ResponseEntity.notFound().build();
         }
-        String contentType = resume.contentType() != null && !resume.contentType().isBlank()
-                ? resume.contentType() : "application/pdf";
-        String fileName = resume.fileName() != null && !resume.fileName().isBlank()
-                ? resume.fileName() : "resume.pdf";
+        return HrManagementService.toResumeResponseEntity(resume.fileName(), resume.contentType(), resume.data(), download);
+    }
 
-        return ResponseEntity.ok()
-                .header(HttpHeaders.CONTENT_TYPE, contentType)
-                .header(HttpHeaders.CONTENT_DISPOSITION, "inline; filename=\"" + fileName + "\"")
-                .body(resume.data());
+    @RequestMapping(value = "/resume", method = {RequestMethod.POST, RequestMethod.PUT})
+    public HrManagementService.ResumeUploadView uploadMyResume(
+            @Valid @RequestBody UploadResumeRequest request,
+            Authentication authentication) {
+        AuthUser user = (AuthUser) authentication.getPrincipal();
+        return hrManagementService.updateOwnResume(
+                user.id(),
+                request.resumeFileName(),
+                request.resumeContentType(),
+                request.resumeFileSize(),
+                request.resumeData());
     }
 
     @PostMapping("/correction-requests")
@@ -82,4 +88,9 @@ public class EmployeeController {
     public record DeleteAccountRequest(String confirmation) {}
     public record EmployeeProfile(long id, String name, String email, String role, String status) {}
     public record CorrectionRequestDto(@NotBlank @Size(max = 2000) String requestedChanges) {}
+    public record UploadResumeRequest(
+            @NotBlank @Size(max = 255) String resumeFileName,
+            @Size(max = 100) String resumeContentType,
+            Long resumeFileSize,
+            @NotBlank String resumeData) {}
 }

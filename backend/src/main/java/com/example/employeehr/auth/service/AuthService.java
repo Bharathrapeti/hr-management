@@ -3,6 +3,7 @@ package com.example.employeehr.auth.service;
 import com.example.employeehr.auth.model.AuthUser;
 import com.example.employeehr.auth.controller.AuthController;
 import com.example.employeehr.config.AuthProperties;
+import com.example.employeehr.hr.service.HrManagementService;
 import java.security.SecureRandom;
 import java.time.Duration;
 import java.time.Instant;
@@ -107,7 +108,9 @@ public class AuthService {
         String cleanLast = truncate(lastName != null && !lastName.isBlank() ? lastName.trim() : null, 80);
         String cleanRole = truncate(jobRole != null && !jobRole.isBlank() ? jobRole.trim() : (isManager ? "Manager" : "Employee"), 120);
         String cleanResumeName = truncate(resumeFileName != null && !resumeFileName.isBlank() ? resumeFileName.trim() : null, 255);
-        String cleanResumeType = truncate(resumeContentType != null && !resumeContentType.isBlank() ? resumeContentType.trim() : null, 100);
+        String cleanResumeType = cleanResumeName != null
+                ? truncate(HrManagementService.inferResumeContentType(cleanResumeName, resumeContentType), 100)
+                : truncate(resumeContentType != null && !resumeContentType.isBlank() ? resumeContentType.trim() : null, 100);
         String reviewReason = isManager ? "MANAGER_REGISTRATION" : null;
         String encodedPass = passwordEncoder.encode(password);
         final String finalGender = normalizedGender;
@@ -133,8 +136,10 @@ public class AuthService {
                             cleanRole, age, finalGender,
                             cleanResumeName, cleanResumeType, resumeFileSize, resumeData,
                             user.id());
-                } catch (Exception ignored) {
-                    // Preserve OTP resend flow on legacy schemas
+                } catch (org.springframework.jdbc.BadSqlGrammarException ignored) {
+                    // Preserve OTP resend flow on legacy schemas without V5 profile columns
+                    jdbc.update("UPDATE users SET name = ?, password_hash = ?, updated_at = UTC_TIMESTAMP() WHERE user_id = ? AND status = 'INACTIVE'",
+                            cleanName, encodedPass, user.id());
                 }
                 otpService.issue(user.id(), normalizedEmail, "SIGNUP", !cleanName.isBlank() ? cleanName : user.name());
                 return;
@@ -471,18 +476,8 @@ public class AuthService {
                         String type = rs.getString(2);
                         String rawData = rs.getString(3);
                         if (rawData == null || rawData.isBlank()) return null;
-                        byte[] bytes;
-                        if (rawData.contains(",")) {
-                            String base64 = rawData.substring(rawData.indexOf(",") + 1).trim();
-                            bytes = Base64.getMimeDecoder().decode(base64);
-                        } else {
-                            try {
-                                bytes = Base64.getMimeDecoder().decode(rawData.trim());
-                            } catch (Exception e) {
-                                bytes = rawData.getBytes(java.nio.charset.StandardCharsets.UTF_8);
-                            }
-                        }
-                        return new UserResume(name, type, bytes);
+                        byte[] bytes = HrManagementService.decodeResumeBytes(rawData);
+                        return new UserResume(name, HrManagementService.inferResumeContentType(name, type), bytes);
                     }, userId);
             return list.isEmpty() ? null : list.getFirst();
         } catch (Exception ex) {

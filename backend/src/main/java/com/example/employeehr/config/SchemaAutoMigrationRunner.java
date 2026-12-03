@@ -101,6 +101,16 @@ public class SchemaAutoMigrationRunner implements ApplicationRunner {
                     }
                 }
 
+                var resumeDataTypes = jdbc.queryForList(
+                        "SELECT DATA_TYPE FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'users' AND COLUMN_NAME = 'resume_data'",
+                        String.class, catalog);
+                if (!resumeDataTypes.isEmpty()) {
+                    String dataType = resumeDataTypes.getFirst();
+                    if (dataType != null && !"longtext".equalsIgnoreCase(dataType)) {
+                        jdbc.execute("ALTER TABLE users MODIFY resume_data LONGTEXT NULL");
+                    }
+                }
+
                 for (String otpTable : new String[] {"auth_otps", "auth_otp_requests"}) {
                     var purposeTypes = jdbc.queryForList(
                             "SELECT COLUMN_TYPE FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? AND COLUMN_NAME = 'purpose'",
