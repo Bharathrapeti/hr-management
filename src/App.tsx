@@ -19,17 +19,25 @@ import {
   type LoginMode,
   type AuthUser,
   type AuthMessage,
+  type DirectoryStatus,
+  type DirectoryEmployee,
+  type BackendUserSummary,
+  type BackendManagerPayload,
+  type ManagerDirectorySummary,
+  SEED_DEMO_EMAILS,
+  mapBackendUsersToEmployees,
+  mapBackendManagersToSummaries,
   authBaseUrl,
   ensureCsrf,
   authRequest,
   csrfCookie,
 } from '@/lib/auth-client';
 
-type Status = 'Active' | 'Inactive';
+type Status = DirectoryStatus;
 type AttendanceStatus = 'Present' | 'Late' | 'Absent' | 'On leave';
 type LeaveStatus = 'Pending' | 'Approved' | 'Rejected';
 type User = { id: string; name: string; email: string; role: Role; status: Status };
-type Employee = { id: string; name: string; email: string; phone: string; department: string; designation: string; joiningDate: string; status: Status };
+type Employee = DirectoryEmployee;
 type Attendance = { employeeId: string; workDate: string; checkIn: string; checkOut: string; status: AttendanceStatus; workingHours: string };
 
 type LeaveAttachment = {
@@ -105,38 +113,9 @@ type EligibleManager = {
   employeeId?: string | null;
 };
 
-type BackendUser = {
-  id: number;
-  name: string;
-  email: string;
-  role: string;
-  status: string;
-  employeeId?: string | null;
-  firstName?: string | null;
-  lastName?: string | null;
-  jobRole?: string | null;
-  age?: number | null;
-  gender?: string | null;
-  resumeFileName?: string | null;
-};
+type BackendUser = BackendUserSummary;
 
-type ManagerSummary = {
-  id: number | string;
-  name: string;
-  email: string;
-  employeeId?: string | null;
-  department?: string;
-  role: string;
-  status: Status;
-  assignedCount: number;
-  permissions: string[];
-  firstName?: string | null;
-  lastName?: string | null;
-  jobRole?: string | null;
-  age?: number | null;
-  gender?: string | null;
-  resumeFileName?: string | null;
-};
+type ManagerSummary = ManagerDirectorySummary;
 
 function computeAge(dobStr: string | null | undefined): number | null {
   if (!dobStr) return null;
@@ -177,48 +156,6 @@ function getActiveEmployee(
     status: 'Active',
   };
 }
-const seedEmployees: Employee[] = [
-  { id: 'EMP-1042', name: 'Maya Chen', email: 'maya.chen@northstar.edu', phone: '+1 (415) 555-0193', department: 'Student Services', designation: 'Program Coordinator', joiningDate: '2023-08-14', status: 'Active' },
-  { id: 'EMP-1037', name: 'Jon Bell', email: 'jon.bell@northstar.edu', phone: '+1 (415) 555-0158', department: 'Admissions', designation: 'Admissions Specialist', joiningDate: '2022-04-11', status: 'Active' },
-  { id: 'EMP-1028', name: 'Priya Nair', email: 'priya.nair@northstar.edu', phone: '+1 (415) 555-0114', department: 'Academic Affairs', designation: 'Department Assistant', joiningDate: '2021-09-06', status: 'Active' },
-  { id: 'EMP-0991', name: 'Elliot Hart', email: 'elliot.hart@northstar.edu', phone: '+1 (415) 555-0132', department: 'Library Services', designation: 'Library Associate', joiningDate: '2020-01-20', status: 'Inactive' },
-];
-
-const seedManagers: ManagerSummary[] = [
-  {
-    id: 101,
-    name: 'Jon Bell',
-    email: 'jon.bell@northstar.edu',
-    employeeId: 'EMP-1037',
-    department: 'Admissions',
-    role: 'Admissions Manager',
-    status: 'Active',
-    assignedCount: 2,
-    permissions: ['VIEW_ASSIGNED_EMPLOYEES', 'REVIEW_ASSIGNED_LEAVE', 'VIEW_ASSIGNED_ATTENDANCE', 'UPDATE_ASSIGNED_EMPLOYEE_PROFILE'],
-  },
-  {
-    id: 102,
-    name: 'Marcus Vance',
-    email: 'marcus.vance@northstar.edu',
-    employeeId: 'EMP-1044',
-    department: 'Student Services',
-    role: 'Student Services Lead',
-    status: 'Active',
-    assignedCount: 1,
-    permissions: ['VIEW_ASSIGNED_EMPLOYEES', 'REVIEW_ASSIGNED_LEAVE', 'VIEW_ASSIGNED_ATTENDANCE'],
-  },
-  {
-    id: 103,
-    name: 'Elena Rostova',
-    email: 'elena.rostova@northstar.edu',
-    employeeId: 'EMP-1045',
-    department: 'Operations',
-    role: 'Operations Manager',
-    status: 'Inactive',
-    assignedCount: 0,
-    permissions: ['VIEW_ASSIGNED_EMPLOYEES'],
-  },
-];
 const seedAttendance: Attendance[] = [
   { employeeId: 'EMP-1042', workDate: today, checkIn: '08:47', checkOut: '', status: 'Present', workingHours: '—' },
   { employeeId: 'EMP-1037', workDate: today, checkIn: '08:56', checkOut: '', status: 'Present', workingHours: '—' },
@@ -353,6 +290,7 @@ function initials(name: string) {
 function cx(...parts: Array<string | false | undefined>) { return parts.filter(Boolean).join(' '); }
 
 type UserProfileData = {
+  userId?: number;
   photo: string | null;
   about: string;
   displayName?: string;
@@ -399,7 +337,7 @@ function loadUserProfile(identifier?: string | number): UserProfileData {
     about: 'Available',
     displayName: '',
     fullName: '',
-    gender: 'MALE',
+    gender: '',
     country: 'United States',
     language: 'English (US)',
     timeZone: '(GMT-05:00) Eastern Time (US & Canada)',
@@ -456,6 +394,58 @@ function saveUserProfile(
     window.dispatchEvent(new CustomEvent('meridian-profile-updated', { detail: { keys, data: updatedData } }));
   } catch (e) {
     console.error('Failed to save profile in localStorage', e);
+  }
+}
+
+function clearLocalUserData(userRef: {
+  email?: string | null;
+  employeeId?: string | null;
+  userId?: string | number | null;
+  name?: string | null;
+}) {
+  try {
+    const keys: string[] = [];
+    if (userRef.email) keys.push(userRef.email.toLowerCase().trim());
+    if (userRef.employeeId) keys.push(userRef.employeeId.toLowerCase().trim());
+    if (userRef.userId !== undefined && userRef.userId !== null) keys.push(String(userRef.userId).toLowerCase().trim());
+    if (userRef.name) keys.push(userRef.name.toLowerCase().trim());
+
+    const all = loadAllUserProfiles();
+    for (const k of keys) {
+      delete all[k];
+      localStorage.removeItem(`meridian_profile_${k}`);
+      localStorage.removeItem(`meridian_whatsapp_profile_${k}`);
+      localStorage.removeItem(`meridian-profile-${k}`);
+    }
+    localStorage.setItem(ALL_PROFILES_KEY, JSON.stringify(all));
+
+    if (userRef.employeeId) {
+      const empIdLower = userRef.employeeId.toLowerCase().trim();
+      try {
+        const rawAtt = localStorage.getItem('meridian-attendance');
+        if (rawAtt) {
+          const parsed = JSON.parse(rawAtt) as Attendance[];
+          localStorage.setItem(
+            'meridian-attendance',
+            JSON.stringify(parsed.filter((a) => a.employeeId.toLowerCase() !== empIdLower))
+          );
+        }
+      } catch {}
+      try {
+        const rawLeaves = localStorage.getItem('meridian-leaves');
+        if (rawLeaves) {
+          const parsed = JSON.parse(rawLeaves) as LeaveRequest[];
+          localStorage.setItem(
+            'meridian-leaves',
+            JSON.stringify(parsed.filter((l) => l.employeeId.toLowerCase() !== empIdLower))
+          );
+        }
+      } catch {}
+    }
+
+    window.dispatchEvent(new CustomEvent('meridian-profile-updated', { detail: { keys, cleared: true } }));
+  } catch (e) {
+    console.error('Failed to clear local user data', e);
   }
 }
 
@@ -1041,7 +1031,11 @@ function Shell({ role, setRole, onSignOut, currentUser, children }: { role: Role
 
   const defaultName = role === 'hr' ? 'Avery Morgan' : 'Maya Chen';
   const displayName = userProfile.displayName || currentUser?.name || defaultName;
-  const roleTitle = role === 'hr' ? 'HR Administrator' : role === 'manager' ? 'Manager' : 'Employee';
+  const roleTitle = role === 'hr'
+    ? 'HR Administrator'
+    : role === 'manager'
+    ? (currentUser?.jobRole || 'Manager')
+    : (currentUser?.jobRole || 'Employee');
 
   return <div className="grain min-h-[100dvh] bg-background">
     <aside className={cx('fixed inset-y-0 left-0 z-40 flex w-[252px] flex-col bg-sidebar px-4 py-5 transition-transform duration-300 lg:translate-x-0', menuOpen ? 'translate-x-0' : '-translate-x-full')}>
@@ -1362,6 +1356,7 @@ function BackendSignIn({ setRole, onSignIn }: { setRole: (role: Role) => void; o
     jobRole: '',
     age: '',
     gender: 'Male',
+    mobileNumber: '',
     otp: '',
   });
   const [resume, setResume] = useState<{
@@ -1449,6 +1444,12 @@ function BackendSignIn({ setRole, onSignIn }: { setRole: (role: Role) => void; o
           setBusy(false);
           return;
         }
+        const cleanedPhone = form.mobileNumber.trim();
+        if (!cleanedPhone || cleanedPhone.replace(/\D/g, '').length < 7) {
+          setMessage('Please enter a valid phone number.');
+          setBusy(false);
+          return;
+        }
         if (!form.password || form.password.length < 8) {
           setMessage('Password must be at least 8 characters long.');
           setBusy(false);
@@ -1478,6 +1479,7 @@ function BackendSignIn({ setRole, onSignIn }: { setRole: (role: Role) => void; o
             jobRole: form.jobRole.trim(),
             age: ageNum,
             gender: form.gender,
+            mobileNumber: cleanedPhone,
             resumeFileName: resume.fileName,
             resumeContentType: resume.contentType,
             resumeFileSize: resume.fileSize,
@@ -1562,6 +1564,7 @@ function BackendSignIn({ setRole, onSignIn }: { setRole: (role: Role) => void; o
             jobRole: form.jobRole.trim() || undefined,
             age: form.age ? parseInt(form.age, 10) : undefined,
             gender: form.gender,
+            mobileNumber: form.mobileNumber.trim() || undefined,
             resumeFileName: resume?.fileName,
             resumeContentType: resume?.contentType,
             resumeFileSize: resume?.fileSize,
@@ -1659,6 +1662,21 @@ function BackendSignIn({ setRole, onSignIn }: { setRole: (role: Role) => void; o
               />
             </label>
           </div>
+        )}
+        {mode === 'signup' && step === 'form' && (
+          <label className="block text-sm font-medium">
+            Phone number *
+            <input
+              data-testid="input-signup-mobile"
+              required
+              type="tel"
+              autoComplete="tel"
+              value={form.mobileNumber}
+              onChange={(event) => update('mobileNumber', event.target.value)}
+              placeholder="e.g. +1 (555) 234-5678"
+              className="mt-1.5 h-10 w-full rounded-lg border border-input bg-card px-3 text-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/10"
+            />
+          </label>
         )}
         {mode === 'signup' && step === 'form' && (
           <div>
@@ -2052,6 +2070,14 @@ function EmployeeDashboard({
   currentUser?: AuthUser | null;
   onResumeUpdated?: (fileName: string) => void;
 }) {
+  const [details, setDetails] = useState<PersonalDetails | null>(null);
+  useEffect(() => {
+    if (!currentUser?.id) return;
+    authRequest<PersonalDetails>('/api/employee/personal-details')
+      .then((d) => setDetails(d))
+      .catch(() => undefined);
+  }, [currentUser?.id]);
+
   const employee = getActiveEmployee(currentUser, employees);
   if (!employee) {
     return (
@@ -2063,6 +2089,21 @@ function EmployeeDashboard({
       </div>
     );
   }
+
+  const displayFirstName = details?.firstName || currentUser?.firstName || employee.name.split(' ')[0] || '—';
+  const displayLastName = details?.lastName || currentUser?.lastName || employee.name.split(' ').slice(1).join(' ') || '—';
+  const displayJobRole = details?.jobRole || currentUser?.jobRole || employee.designation || 'Employee';
+  const rawGender = details?.gender || currentUser?.gender || null;
+  const displayGender = rawGender
+    ? rawGender.toUpperCase() === 'FEMALE'
+      ? 'Female'
+      : rawGender.toUpperCase() === 'MALE'
+      ? 'Male'
+      : rawGender.replace(/_/g, ' ')
+    : '—';
+  const displayAge = details?.age ?? currentUser?.age ?? null;
+  const displayPhone = details?.mobileNumber || currentUser?.mobileNumber || (employee.phone && employee.phone !== '—' ? employee.phone : '—');
+  const effectiveEmpId = details?.employeeId || currentUser?.employeeId || employee.id;
 
   const todayRecord = attendance.find((item) => item.employeeId === employee.id && item.workDate === today);
   const recentLeaves = leaves.filter((item) => item.employeeId === employee.id).slice(0, 3);
@@ -2085,11 +2126,11 @@ function EmployeeDashboard({
     <div className="page-enter">
       <SectionTitle
         eyebrow={formatDate(today)}
-        title={`Good morning, ${employee.name.split(' ')[0]}.`}
-        detail="Here is your workday at a glance."
+        title={`Good morning, ${displayFirstName !== '—' ? displayFirstName : employee.name.split(' ')[0]}.`}
+        detail={`${displayJobRole} · Here is your workday at a glance.`}
         action={
           <Badge tone="info">
-            <ShieldCheck size={12} /> Employee view ({employee.id})
+            <ShieldCheck size={12} /> {displayJobRole} ({effectiveEmpId})
           </Badge>
         }
       />
@@ -2160,6 +2201,44 @@ function EmployeeDashboard({
           )}
         </div>
         <div className="space-y-6">
+          <div className="rounded-2xl border border-card-border bg-card p-5 shadow-sm" data-testid="card-employee-account-details">
+            <div className="flex items-center justify-between gap-2 mb-3">
+              <div className="flex items-center gap-2">
+                <div className="rounded-lg bg-primary/10 p-2 text-primary"><UserRound size={17} /></div>
+                <div>
+                  <h2 className="font-bold text-foreground">My account details</h2>
+                  <p className="text-[11px] text-muted-foreground">Registered role & personal profile</p>
+                </div>
+              </div>
+              <Link href="/employee/profile" className="text-xs font-semibold text-primary hover:underline">
+                Full profile
+              </Link>
+            </div>
+            <div className="grid grid-cols-2 gap-2.5 text-xs">
+              <div className="rounded-xl bg-muted/40 p-2.5">
+                <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">First name</p>
+                <p className="mt-0.5 font-semibold text-foreground truncate" data-testid="text-dashboard-first-name">{displayFirstName}</p>
+              </div>
+              <div className="rounded-xl bg-muted/40 p-2.5">
+                <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Last name</p>
+                <p className="mt-0.5 font-semibold text-foreground truncate" data-testid="text-dashboard-last-name">{displayLastName}</p>
+              </div>
+              <div className="rounded-xl bg-muted/40 p-2.5">
+                <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Job role</p>
+                <p className="mt-0.5 font-semibold text-foreground truncate" data-testid="text-dashboard-job-role">{displayJobRole}</p>
+              </div>
+              <div className="rounded-xl bg-muted/40 p-2.5">
+                <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Gender{displayAge !== null ? ' · Age' : ''}</p>
+                <p className="mt-0.5 font-semibold text-foreground truncate" data-testid="text-dashboard-gender">
+                  {displayGender}{displayAge !== null ? ` · ${displayAge} yrs` : ''}
+                </p>
+              </div>
+              <div className="col-span-2 rounded-xl bg-muted/40 p-2.5">
+                <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Phone number</p>
+                <p className="mt-0.5 font-semibold text-foreground truncate" data-testid="text-dashboard-phone">{displayPhone}</p>
+              </div>
+            </div>
+          </div>
           <EmployeeResumeCard currentUser={currentUser} onResumeUpdated={onResumeUpdated} />
           <ManagerAccessCard />
           <div className="rounded-2xl border border-card-border bg-card p-5 shadow-sm">
@@ -2692,7 +2771,7 @@ function EmployeeLeave({
   );
 }
 
-function EmployeeProfile({ role, employees, setEmployees, currentUser, onResumeUpdated }: { role?: Role; employees: Employee[]; setEmployees?: (value: Employee[] | ((prev: Employee[]) => Employee[])) => void; currentUser?: AuthUser | null; onResumeUpdated?: (fileName: string) => void }) {
+function EmployeeProfile({ role, employees, setEmployees, currentUser, onResumeUpdated, onProfileUpdated }: { role?: Role; employees: Employee[]; setEmployees?: (value: Employee[] | ((prev: Employee[]) => Employee[])) => void; currentUser?: AuthUser | null; onResumeUpdated?: (fileName: string) => void; onProfileUpdated?: (patch: Partial<AuthUser>) => void }) {
   const currentEmployee = getActiveEmployee(currentUser, employees);
   const [details, setDetails] = useState<PersonalDetails | null>(null);
   const [corrections, setCorrections] = useState<CorrectionRequest[]>([]);
@@ -2733,6 +2812,8 @@ function EmployeeProfile({ role, employees, setEmployees, currentUser, onResumeU
   const [loadingResume, setLoadingResume] = useState(false);
   const [downloadingResume, setDownloadingResume] = useState(false);
   const [uploadingResume, setUploadingResume] = useState(false);
+  const [resumeStatus, setResumeStatus] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [savingProfile, setSavingProfile] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const resumeInputRef = useRef<HTMLInputElement>(null);
 
@@ -2740,6 +2821,9 @@ function EmployeeProfile({ role, employees, setEmployees, currentUser, onResumeU
     try {
       const data = await authRequest<PersonalDetails>('/api/employee/personal-details');
       setDetails(data);
+      if (data?.resumeFileName) {
+        onResumeUpdated?.(data.resumeFileName);
+      }
     } catch {
       setDetails({
         userId: currentUser?.id || 1,
@@ -2752,7 +2836,7 @@ function EmployeeProfile({ role, employees, setEmployees, currentUser, onResumeU
         dateOfBirth: null,
         age: currentUser?.age || null,
         residentialAddress: null,
-        mobileNumber: currentEmployee?.phone && currentEmployee.phone !== '—' ? currentEmployee.phone : null,
+        mobileNumber: currentUser?.mobileNumber || (currentEmployee?.phone && currentEmployee.phone !== '—' ? currentEmployee.phone : null),
         role: isHr ? 'HR_ADMIN' : isManager ? 'MANAGER' : 'EMPLOYEE',
         status: 'ACTIVE',
         firstName: currentUser?.firstName || null,
@@ -2779,22 +2863,26 @@ function EmployeeProfile({ role, employees, setEmployees, currentUser, onResumeU
     if (userIdentifier) {
       const p = loadUserProfile(userIdentifier);
       setProfileData(p);
-      const baseFullName = p.fullName || details?.name || details?.fullName || currentUser?.name || fallbackName;
+      const baseFullName = details?.name || details?.fullName || currentUser?.name || p.fullName || fallbackName;
       setFormFullName(baseFullName);
       setFormNickName(p.displayName || details?.firstName || currentUser?.firstName || baseFullName.split(' ')[0] || '');
-      setFormGender(normalizeGenderValue(p.gender || details?.gender || currentUser?.gender) || 'MALE');
+      setFormGender(normalizeGenderValue(details?.gender || currentUser?.gender || p.gender) || 'MALE');
       setFormCountry(p.country || 'United States');
       setFormLanguage(p.language || 'English (US)');
       setFormTimeZone(p.timeZone || '(GMT-05:00) Eastern Time (US & Canada)');
-      setFormMobile(p.mobileNumber || details?.mobileNumber || (currentEmployee?.phone && currentEmployee.phone !== '—' ? currentEmployee.phone : ''));
-      setFormAddress(p.residentialAddress || details?.residentialAddress || '');
+      setFormMobile(details?.mobileNumber || currentUser?.mobileNumber || p.mobileNumber || (currentEmployee?.phone && currentEmployee.phone !== '—' ? currentEmployee.phone : ''));
+      setFormAddress(details?.residentialAddress || p.residentialAddress || '');
       setFormAbout(p.about || 'Available');
     }
   }, [userIdentifier, details, currentUser, fallbackName]);
 
-  const handleSaveAll = () => {
+  const handleSaveAll = async () => {
+    setSavingProfile(true);
+    setError('');
+    setSuccessMessage('');
     const updated: UserProfileData = {
       ...profileData,
+      userId: currentUser?.id,
       fullName: formFullName.trim(),
       displayName: formNickName.trim(),
       gender: formGender,
@@ -2805,23 +2893,60 @@ function EmployeeProfile({ role, employees, setEmployees, currentUser, onResumeU
       residentialAddress: formAddress.trim(),
       about: formAbout.trim() || 'Available',
     };
-    setProfileData(updated);
-    saveUserProfile(userIdentifier, updated);
-    setIsEditing(false);
-    setSuccessMessage('Profile details saved successfully.');
-    window.setTimeout(() => setSuccessMessage(''), 4000);
+    try {
+      await ensureCsrf();
+      const savedDetails = await authRequest<PersonalDetails>('/api/employee/personal-details', {
+        method: 'PUT',
+        body: JSON.stringify({
+          name: updated.fullName,
+          gender: updated.gender,
+          mobileNumber: updated.mobileNumber,
+          residentialAddress: updated.residentialAddress,
+        }),
+      });
+      setDetails(savedDetails);
+      onProfileUpdated?.({
+        name: savedDetails.name || updated.fullName,
+        firstName: savedDetails.firstName ?? null,
+        lastName: savedDetails.lastName ?? null,
+        gender: savedDetails.gender ?? updated.gender,
+        mobileNumber: savedDetails.mobileNumber ?? updated.mobileNumber,
+      });
+      if (setEmployees && currentUser?.email) {
+        setEmployees((prev) =>
+          prev.map((emp) =>
+            emp.email.toLowerCase() === currentUser.email.toLowerCase()
+              ? {
+                  ...emp,
+                  name: savedDetails.name || updated.fullName || emp.name,
+                  phone: savedDetails.mobileNumber || updated.mobileNumber || emp.phone,
+                }
+              : emp
+          )
+        );
+      }
+      setProfileData(updated);
+      saveUserProfile(userIdentifier, updated);
+      setIsEditing(false);
+      setSuccessMessage('Profile details saved successfully.');
+      window.setTimeout(() => setSuccessMessage(''), 4000);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to save profile details.');
+    } finally {
+      setSavingProfile(false);
+    }
   };
 
   const handleCancelEdit = () => {
-    const baseFullName = profileData.fullName || details?.fullName || currentUser?.name || fallbackName;
+    const baseFullName = details?.name || details?.fullName || currentUser?.name || profileData.fullName || fallbackName;
     setFormFullName(baseFullName);
-    setFormNickName(profileData.displayName || baseFullName.split(' ')[0] || '');
-    setFormGender(normalizeGenderValue(profileData.gender || details?.gender) || 'MALE');
+    setFormNickName(profileData.displayName || details?.firstName || currentUser?.firstName || baseFullName.split(' ')[0] || '');
+    setFormGender(normalizeGenderValue(details?.gender || currentUser?.gender || profileData.gender) || 'MALE');
     setFormCountry(profileData.country || 'United States');
     setFormLanguage(profileData.language || 'English (US)');
     setFormTimeZone(profileData.timeZone || '(GMT-05:00) Eastern Time (US & Canada)');
-    setFormMobile(profileData.mobileNumber || details?.mobileNumber || (currentEmployee?.phone && currentEmployee.phone !== '—' ? currentEmployee.phone : ''));
-    setFormAddress(profileData.residentialAddress || details?.residentialAddress || '');
+    setFormMobile(details?.mobileNumber || currentUser?.mobileNumber || profileData.mobileNumber || (currentEmployee?.phone && currentEmployee.phone !== '—' ? currentEmployee.phone : ''));
+    setFormAddress(details?.residentialAddress || profileData.residentialAddress || '');
     setFormAbout(profileData.about || 'Available');
     setIsEditing(false);
   };
@@ -2990,6 +3115,7 @@ function EmployeeProfile({ role, employees, setEmployees, currentUser, onResumeU
     setUploadingResume(true);
     setError('');
     setSuccessMessage('');
+    setResumeStatus(null);
     try {
       const payload = await readResumeFile(file);
       await ensureCsrf();
@@ -3003,12 +3129,36 @@ function EmployeeProfile({ role, employees, setEmployees, currentUser, onResumeU
         }),
       });
       const savedName = res?.resumeFileName || payload.fileName;
-      setDetails((prev) => (prev ? { ...prev, resumeFileName: savedName } : prev));
+      setDetails((prev) =>
+        prev
+          ? { ...prev, resumeFileName: savedName }
+          : {
+              userId: currentUser?.id || 0,
+              employeeId: currentUser?.employeeId || currentEmployee?.id || null,
+              name: currentUser?.name || currentEmployee?.name || fallbackName,
+              email: currentUser?.email || userIdentifier,
+              gender: currentUser?.gender || null,
+              dateOfBirth: null,
+              age: currentUser?.age ?? null,
+              residentialAddress: null,
+              mobileNumber: currentUser?.mobileNumber || null,
+              role: currentUser?.role || 'EMPLOYEE',
+              status: 'ACTIVE',
+              firstName: currentUser?.firstName || null,
+              lastName: currentUser?.lastName || null,
+              jobRole: currentUser?.jobRole || null,
+              resumeFileName: savedName,
+            }
+      );
       onResumeUpdated?.(savedName);
+      loadData();
+      setResumeStatus({ type: 'success', text: `Resume "${savedName}" uploaded and saved.` });
       setSuccessMessage('Resume uploaded and saved to your profile.');
       window.setTimeout(() => setSuccessMessage(''), 4000);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to upload resume.');
+      const msg = err instanceof Error ? err.message : 'Unable to upload resume.';
+      setResumeStatus({ type: 'error', text: msg });
+      setError(msg);
     } finally {
       setUploadingResume(false);
       e.target.value = '';
@@ -3128,10 +3278,11 @@ function EmployeeProfile({ role, employees, setEmployees, currentUser, onResumeU
                   <button
                     type="button"
                     data-testid="button-save-profile"
+                    disabled={savingProfile}
                     onClick={handleSaveAll}
-                    className="rounded-xl bg-[#2563eb] hover:bg-blue-700 text-white font-medium text-sm px-5 py-2.5 shadow-sm transition-all duration-150 flex items-center gap-1.5 cursor-pointer active:scale-95"
+                    className="rounded-xl bg-[#2563eb] hover:bg-blue-700 disabled:opacity-60 text-white font-medium text-sm px-5 py-2.5 shadow-sm transition-all duration-150 flex items-center gap-1.5 cursor-pointer active:scale-95"
                   >
-                    <Check size={15} /> Save Changes
+                    <Check size={15} /> {savingProfile ? 'Saving…' : 'Save Changes'}
                   </button>
                 </div>
               )}
@@ -3506,6 +3657,31 @@ function EmployeeProfile({ role, employees, setEmployees, currentUser, onResumeU
               )}
             </div>
 
+            {/* First Name & Last Name */}
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-2">
+                First Name
+              </label>
+              <div
+                data-testid="text-profile-first-name"
+                className="h-12 w-full rounded-xl px-4 flex items-center text-sm font-medium bg-[#f8fafc]/70 dark:bg-muted/20 border border-slate-100 dark:border-border/40 text-foreground"
+              >
+                {details?.firstName || currentUser?.firstName || (formFullName ? formFullName.split(' ')[0] : '—')}
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-2">
+                Last Name
+              </label>
+              <div
+                data-testid="text-profile-last-name"
+                className="h-12 w-full rounded-xl px-4 flex items-center text-sm font-medium bg-[#f8fafc]/70 dark:bg-muted/20 border border-slate-100 dark:border-border/40 text-foreground"
+              >
+                {details?.lastName || currentUser?.lastName || (formFullName.includes(' ') ? formFullName.split(' ').slice(1).join(' ') : '—')}
+              </div>
+            </div>
+
             {/* Job Role / Designation */}
             <div>
               <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-2">
@@ -3585,6 +3761,17 @@ function EmployeeProfile({ role, employees, setEmployees, currentUser, onResumeU
                   </button>
                 </div>
               </div>
+              {resumeStatus && (
+                <p
+                  data-testid="text-profile-resume-status"
+                  className={cx(
+                    'mt-1.5 text-xs font-medium',
+                    resumeStatus.type === 'success' ? 'text-emerald-700 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'
+                  )}
+                >
+                  {resumeStatus.text}
+                </p>
+              )}
             </div>
           </div>
           {isEditing && (
@@ -3598,10 +3785,11 @@ function EmployeeProfile({ role, employees, setEmployees, currentUser, onResumeU
               </button>
               <button
                 type="button"
+                disabled={savingProfile}
                 onClick={handleSaveAll}
-                className="rounded-xl bg-[#2563eb] hover:bg-blue-700 text-white font-medium text-xs px-4 py-2 shadow-xs transition-all flex items-center gap-1.5 cursor-pointer"
+                className="rounded-xl bg-[#2563eb] hover:bg-blue-700 disabled:opacity-60 text-white font-medium text-xs px-4 py-2 shadow-xs transition-all flex items-center gap-1.5 cursor-pointer"
               >
-                <Check size={14} /> Save Details
+                <Check size={14} /> {savingProfile ? 'Saving…' : 'Save Details'}
               </button>
             </div>
           )}
@@ -3828,50 +4016,7 @@ function HREmployees({ employees, setEmployees }: { employees: Employee[]; setEm
     authRequest<BackendUser[]>('/api/hr/users')
       .then((users) => {
         setBackendUsers(users);
-        setEmployees((prev) => {
-          let updated = [...prev];
-          let changed = false;
-          users.forEach((u) => {
-            const idx = updated.findIndex((e) => e.email.toLowerCase() === u.email.toLowerCase());
-            const expectedStatus = u.status === 'ACTIVE' ? 'Active' : 'Inactive';
-            const expectedDesignation = u.jobRole || 'Employee';
-            if (idx !== -1) {
-              if (updated[idx].status !== expectedStatus) {
-                updated[idx] = { ...updated[idx], status: expectedStatus };
-                changed = true;
-              }
-              if (u.employeeId && updated[idx].id !== u.employeeId) {
-                updated[idx] = { ...updated[idx], id: u.employeeId };
-                changed = true;
-              }
-              if (u.jobRole && updated[idx].designation !== u.jobRole) {
-                updated[idx] = { ...updated[idx], designation: u.jobRole };
-                changed = true;
-              }
-            } else if (u.role === 'EMPLOYEE') {
-              let highest = 1042;
-              updated.forEach((e) => {
-                if (e.id.startsWith('EMP-')) {
-                  const num = parseInt(e.id.slice(4), 10);
-                  if (!isNaN(num) && num > highest) highest = num;
-                }
-              });
-              const uniqueId = u.employeeId || `EMP-${highest + 1}`;
-              updated.push({
-                id: uniqueId,
-                name: u.name,
-                email: u.email,
-                phone: '—',
-                department: 'Student Services',
-                designation: expectedDesignation,
-                joiningDate: today,
-                status: expectedStatus,
-              });
-              changed = true;
-            }
-          });
-          return changed ? updated : prev;
-        });
+        setEmployees((prev) => mapBackendUsersToEmployees(users, prev, today));
       })
       .catch(() => setBackendUsers([]));
   };
@@ -3936,7 +4081,7 @@ function HREmployees({ employees, setEmployees }: { employees: Employee[]; setEm
       dateOfBirth: null,
       age: match?.age ?? null,
       residentialAddress: null,
-      mobileNumber: employee.phone !== '—' ? employee.phone : null,
+      mobileNumber: employee.phone !== '—' ? employee.phone : match?.mobileNumber || null,
       role: match?.role || 'EMPLOYEE',
       status: match?.status || employee.status.toUpperCase(),
       firstName: match?.firstName || null,
@@ -4017,6 +4162,12 @@ function HREmployees({ employees, setEmployees }: { employees: Employee[]; setEm
     await authRequest(`/api/hr/employees/${encodeURIComponent(identifier)}/delete`, {
       method: 'POST',
       body: JSON.stringify({ confirmation: confirmationWord }),
+    });
+    clearLocalUserData({
+      email: deleteTarget.email,
+      employeeId: match?.employeeId || deleteTarget.id,
+      userId: match?.id,
+      name: deleteTarget.name,
     });
     setEmployees((prev) =>
       prev.filter((e) => e.id !== deleteTarget.id && e.email.toLowerCase() !== deleteTarget.email.toLowerCase())
@@ -4284,6 +4435,11 @@ function HREmployees({ employees, setEmployees }: { employees: Employee[]; setEm
                       <div>
                         <p className="font-semibold">{employee.name}</p>
                         <p className="mt-0.5 text-xs text-muted-foreground">{employee.email}</p>
+                        {(backendMatch?.mobileNumber || (employee.phone && employee.phone !== '—')) && (
+                          <p className="mt-0.5 text-[11px] text-muted-foreground">
+                            {backendMatch?.mobileNumber || employee.phone}
+                          </p>
+                        )}
                       </div>
                     </div>
                   </td>
@@ -4386,7 +4542,7 @@ const AVAILABLE_PERMISSIONS: { code: string; label: string; desc: string }[] = [
 ];
 
 function HRManagers({ employees, setEmployees }: { employees: Employee[]; setEmployees: (value: Employee[] | ((prev: Employee[]) => Employee[])) => void }) {
-  const [managers, setManagers] = useLocalState<ManagerSummary[]>('meridian-managers', seedManagers);
+  const [managers, setManagers] = useLocalState<ManagerSummary[]>('meridian-managers', []);
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<'All' | Status>('All');
   const [addOpen, setAddOpen] = useState(false);
@@ -4420,57 +4576,17 @@ function HRManagers({ employees, setEmployees }: { employees: Employee[]; setEmp
   const loadBackendManagers = async () => {
     try {
       const [data, usersData] = await Promise.all([
-        authRequest<Array<{
-          id: number;
-          name: string;
-          email: string;
-          role: string;
-          status: string;
-          employeeId?: string;
-          assignedCount: number;
-          permissions: string[];
-          firstName?: string | null;
-          lastName?: string | null;
-          jobRole?: string | null;
-          age?: number | null;
-          gender?: string | null;
-          resumeFileName?: string | null;
-        }>>('/api/hr/managers'),
+        authRequest<BackendManagerPayload[]>('/api/hr/managers'),
         authRequest<Array<{ id: number; email: string }>>('/api/hr/users').catch(() => []),
       ]);
       if (Array.isArray(usersData)) {
         setBackendUsers(usersData);
       }
-      if (data && Array.isArray(data) && data.length > 0) {
-        setManagers((prev) => {
-          const map = new Map<string, ManagerSummary>();
-          prev.forEach((m) => map.set(m.email.toLowerCase(), m));
-          data.forEach((d) => {
-            const key = d.email.toLowerCase();
-            const existing = map.get(key);
-            map.set(key, {
-              id: d.id,
-              name: d.name,
-              email: d.email,
-              employeeId: d.employeeId || existing?.employeeId,
-              department: existing?.department || 'Operations',
-              role: d.jobRole || existing?.role || 'Manager',
-              status: d.status === 'ACTIVE' ? 'Active' : 'Inactive',
-              assignedCount: d.assignedCount,
-              permissions: d.permissions && d.permissions.length > 0 ? d.permissions : existing?.permissions || [],
-              firstName: d.firstName ?? existing?.firstName,
-              lastName: d.lastName ?? existing?.lastName,
-              jobRole: d.jobRole ?? existing?.jobRole,
-              age: d.age ?? existing?.age,
-              gender: d.gender ?? existing?.gender,
-              resumeFileName: d.resumeFileName ?? existing?.resumeFileName,
-            });
-          });
-          return Array.from(map.values());
-        });
+      if (Array.isArray(data)) {
+        setManagers((prev) => mapBackendManagersToSummaries(data, prev));
       }
     } catch {
-      // Local fallback
+      // Preserve current state only if backend request fails
     }
   };
 
@@ -4490,7 +4606,7 @@ function HRManagers({ employees, setEmployees }: { employees: Employee[]; setEmp
       dateOfBirth: null,
       age: mgr.age ?? null,
       residentialAddress: null,
-      mobileNumber: null,
+      mobileNumber: mgr.mobileNumber || null,
       role: mgr.role,
       status: mgr.status.toUpperCase(),
       firstName: mgr.firstName || null,
@@ -4699,6 +4815,12 @@ function HRManagers({ employees, setEmployees }: { employees: Employee[]; setEmp
     await authRequest(`/api/hr/users/${encodeURIComponent(String(deleteTarget.id))}/delete`, {
       method: 'POST',
       body: JSON.stringify({ confirmation: confirmationWord }),
+    });
+    clearLocalUserData({
+      email: deleteTarget.email,
+      employeeId: deleteTarget.employeeId,
+      userId: deleteTarget.id,
+      name: deleteTarget.name,
     });
     setManagers((prev) => prev.filter((m) => m.id !== deleteTarget.id));
     setMessage(`Manager ${deleteTarget.name} has been permanently deleted.`);
@@ -5615,7 +5737,7 @@ function SettingsPage({
   const [deleteModalOpen, setDeleteModalOpen] = useState(false);
   const [deleteError, setDeleteError] = useState('');
   useEffect(() => { document.documentElement.classList.toggle('dark', theme === 'dark'); localStorage.setItem('meridian-theme', theme); }, [theme]);
-  const reset = () => { ['meridian-role', 'meridian-authenticated', 'meridian-employees', 'meridian-attendance', 'meridian-leaves', 'meridian-theme'].forEach((key) => localStorage.removeItem(key)); window.location.reload(); };
+  const reset = () => { ['meridian-role', 'meridian-authenticated', 'meridian-employees', 'meridian-managers', 'meridian-attendance', 'meridian-leaves', 'meridian-theme'].forEach((key) => localStorage.removeItem(key)); window.location.reload(); };
 
   const handleConfirmDelete = async (confirmationWord: string) => {
     setDeleteError('');
@@ -5624,13 +5746,18 @@ function SettingsPage({
       method: 'POST',
       body: JSON.stringify({ confirmation: confirmationWord }),
     });
+    clearLocalUserData({
+      email: currentUser?.email,
+      employeeId: currentUser?.employeeId,
+      userId: currentUser?.id,
+      name: currentUser?.name,
+    });
     if (currentUser?.email && setEmployees) {
       setEmployees((prev) => prev.filter((e) => e.email.toLowerCase() !== currentUser.email!.toLowerCase()));
     }
-    ['meridian-role', 'meridian-authenticated'].forEach((key) => localStorage.removeItem(key));
-    if (currentUser?.email) {
-      localStorage.removeItem(`meridian-profile-${currentUser.email.toLowerCase()}`);
-    }
+    ['meridian-role', 'meridian-authenticated', 'meridian-employees', 'meridian-managers'].forEach((key) =>
+      localStorage.removeItem(key)
+    );
     window.location.href = '/';
   };
 
@@ -6291,6 +6418,7 @@ type RegistrationItem = {
   age?: number | null;
   gender?: string | null;
   resumeFileName?: string | null;
+  mobileNumber?: string | null;
 };
 
 function HRRegistrationsPage({
@@ -6359,9 +6487,9 @@ function HRRegistrationsPage({
               id: nextId,
               name: item.name,
               email: item.email,
-              phone: '—',
+              phone: item.mobileNumber || '—',
               department: 'Student Services',
-              designation: 'Employee',
+              designation: item.jobRole || 'Employee',
               joiningDate: today,
               status: 'Active',
             },
@@ -6489,6 +6617,11 @@ function HRRegistrationsPage({
       method: 'POST',
       body: JSON.stringify({ confirmation: confirmationWord }),
     });
+    clearLocalUserData({
+      email: deleteRegTarget.email,
+      userId: deleteRegTarget.id,
+      name: deleteRegTarget.name,
+    });
     if (setEmployees) {
       setEmployees((prev) =>
         prev.filter((e) => e.email.toLowerCase() !== deleteRegTarget.email.toLowerCase())
@@ -6608,9 +6741,13 @@ function HRRegistrationsPage({
                         {item.jobRole && (
                           <p className="mt-0.5 text-xs font-semibold text-primary">{item.jobRole}</p>
                         )}
-                        {(item.age || item.gender) && (
+                        {(item.age || item.gender || item.mobileNumber) && (
                           <p className="text-[11px] text-muted-foreground">
-                            {item.age ? `${item.age} yrs` : ''}{item.age && item.gender ? ' · ' : ''}{item.gender || ''}
+                            {item.age ? `${item.age} yrs` : ''}
+                            {item.age && item.gender ? ' · ' : ''}
+                            {item.gender || ''}
+                            {(item.age || item.gender) && item.mobileNumber ? ' · ' : ''}
+                            {item.mobileNumber || ''}
                           </p>
                         )}
                         {item.resumeFileName && (
@@ -6986,6 +7123,7 @@ interface ManagerAccessRequestItem {
   age?: number | null;
   gender?: string | null;
   resumeFileName?: string | null;
+  mobileNumber?: string | null;
 }
 
 function HRAccessPage() {
@@ -7048,6 +7186,12 @@ function HRAccessPage() {
     await authRequest(`/api/hr/users/${encodeURIComponent(String(targetId))}/delete`, {
       method: 'POST',
       body: JSON.stringify({ confirmation: confirmationWord }),
+    });
+    clearLocalUserData({
+      email: deleteManagerTarget.requesterEmail,
+      employeeId: deleteManagerTarget.requesterEmployeeId,
+      userId: deleteManagerTarget.requesterUserId ?? deleteManagerTarget.id,
+      name: deleteManagerTarget.requesterName,
     });
     setMessage(`Manager account for ${deleteManagerTarget.requesterName || 'manager'} permanently deleted.`);
     await refresh();
@@ -7155,9 +7299,13 @@ function HRAccessPage() {
                     {request.jobRole && (
                       <p className="mt-0.5 text-primary font-semibold">{request.jobRole}</p>
                     )}
-                    {(request.age || request.gender) && (
+                    {(request.age || request.gender || request.mobileNumber) && (
                       <p className="mt-0.5 text-muted-foreground">
-                        {request.age ? `${request.age} yrs` : ''}{request.age && request.gender ? ' · ' : ''}{request.gender || ''}
+                        {request.age ? `${request.age} yrs` : ''}
+                        {request.age && request.gender ? ' · ' : ''}
+                        {request.gender || ''}
+                        {(request.age || request.gender) && request.mobileNumber ? ' · ' : ''}
+                        {request.mobileNumber || ''}
                       </p>
                     )}
                     {request.resumeFileName && request.requesterUserId && (
@@ -7268,7 +7416,7 @@ function AppContent() {
   const [authenticated, setAuthenticated] = useState(false);
   const [authChecking, setAuthChecking] = useState(true);
   const [currentUser, setCurrentUser] = useState<AuthUser | null>(null);
-  const [employees, setEmployees] = useLocalState<Employee[]>('meridian-employees', seedEmployees);
+  const [employees, setEmployees] = useLocalState<Employee[]>('meridian-employees', []);
   const [attendance, setAttendance] = useLocalState<Attendance[]>('meridian-attendance', seedAttendance);
   const [leaves, setLeaves] = useLocalState<LeaveRequest[]>('meridian-leaves', seedLeaves);
   useEffect(() => { document.documentElement.classList.toggle('dark', localStorage.getItem('meridian-theme') === 'dark'); }, []);
@@ -7305,17 +7453,51 @@ function AppContent() {
     };
   }, [setRole]);
   useEffect(() => {
-    if (authenticated && currentUser && currentUser.role === 'EMPLOYEE') {
-      setEmployees((prev) => {
-        const match = prev.find((e) => e.email.toLowerCase() === currentUser.email.toLowerCase());
-        if (match) {
-          if (currentUser.employeeId && match.id !== currentUser.employeeId) {
-            return prev.map((e) => e.email.toLowerCase() === currentUser.email.toLowerCase() ? { ...e, id: currentUser.employeeId! } : e);
+    if (!authenticated || !currentUser) return;
+    const cached = loadUserProfile(currentUser.email);
+    if (cached.userId && currentUser.id && cached.userId !== currentUser.id) {
+      clearLocalUserData({
+        email: currentUser.email,
+        employeeId: currentUser.employeeId,
+        userId: cached.userId,
+        name: currentUser.name,
+      });
+    }
+    if (currentUser.role === 'HR_ADMIN') {
+      let active = true;
+      authRequest<BackendUser[]>('/api/hr/users')
+        .then((users) => {
+          if (active) {
+            setEmployees((prev) => mapBackendUsersToEmployees(users, prev, today));
           }
-          return prev;
+        })
+        .catch(() => undefined);
+      return () => {
+        active = false;
+      };
+    }
+    if (currentUser.role === 'EMPLOYEE') {
+      setEmployees((prev) => {
+        const currentEmail = currentUser.email.toLowerCase();
+        const cleaned = prev.filter(
+          (e) => e.email.toLowerCase() === currentEmail || !SEED_DEMO_EMAILS.has(e.email.toLowerCase())
+        );
+        const match = cleaned.find((e) => e.email.toLowerCase() === currentEmail);
+        if (match) {
+          return cleaned.map((e) =>
+            e.email.toLowerCase() === currentEmail
+              ? {
+                  ...e,
+                  id: currentUser.employeeId || e.id,
+                  name: currentUser.name || e.name,
+                  phone: currentUser.mobileNumber || e.phone,
+                  designation: currentUser.jobRole || e.designation,
+                }
+              : e
+          );
         }
         let highest = 1042;
-        prev.forEach((e) => {
+        cleaned.forEach((e) => {
           if (e.id.startsWith('EMP-')) {
             const num = parseInt(e.id.slice(4), 10);
             if (!isNaN(num) && num > highest) highest = num;
@@ -7326,13 +7508,13 @@ function AppContent() {
           id: newEmpId,
           name: currentUser.name,
           email: currentUser.email,
-          phone: '—',
+          phone: currentUser.mobileNumber || '—',
           department: 'Student Services',
-          designation: 'Employee',
+          designation: currentUser.jobRole || 'Employee',
           joiningDate: today,
           status: 'Active',
         };
-        return [...prev, newEmp];
+        return [...cleaned, newEmp];
       });
     }
   }, [authenticated, currentUser, setEmployees]);
@@ -7349,6 +7531,8 @@ function AppContent() {
       .finally(() => {
         setCurrentUser(null);
         setAuthenticated(false);
+        setEmployees([]);
+        ['meridian-employees', 'meridian-managers'].forEach((key) => localStorage.removeItem(key));
       });
   };
   if (authChecking) return <div className="grid min-h-[100dvh] place-items-center text-sm text-muted-foreground">Checking your session…</div>;
@@ -7392,7 +7576,11 @@ function AppContent() {
     setCurrentUser((prev) => (prev ? { ...prev, resumeFileName: fileName } : prev));
   };
 
-  return <Switch><Route path="/"><BackendSignIn setRole={setRole} onSignIn={signIn} /></Route><Route path="/employee/dashboard">{page(<EmployeeDashboard employees={employees} attendance={attendance} leaves={leaves} currentUser={currentUser} onResumeUpdated={handleCurrentUserResumeUpdated} />)}</Route><Route path="/employee/attendance">{page(<EmployeeAttendance attendance={attendance} setAttendance={setAttendance} currentUser={currentUser} employees={employees} />)}</Route><Route path="/employee/leave">{page(<EmployeeLeave leaves={leaves} setLeaves={setLeaves} currentUser={currentUser} employees={employees} />)}</Route><Route path="/employee/profile">{page(<EmployeeProfile role={role} employees={employees} setEmployees={setEmployees} currentUser={currentUser} onResumeUpdated={handleCurrentUserResumeUpdated} />)}</Route><Route path="/manager/dashboard">{page(<ManagerDashboard leaves={leaves} setLeaves={setLeaves} />)}</Route><Route path="/manager/leave-review">{page(<ManagerLeaveReview leaves={leaves} setLeaves={setLeaves} />)}</Route><Route path="/hr/dashboard">{hrPage(<HRDashboard employees={employees} attendance={attendance} leaves={leaves} />)}</Route><Route path="/hr/registrations">{hrPage(<HRRegistrationsPage setEmployees={setEmployees} />)}</Route><Route path="/hr/employees">{hrPage(<HREmployees employees={employees} setEmployees={setEmployees} />)}</Route><Route path="/hr/managers">{hrPage(<HRManagers employees={employees} setEmployees={setEmployees} />)}</Route><Route path="/hr/access">{hrPage(<HRAccessPage />)}</Route><Route path="/hr/leave-requests">{hrPage(<HRLeaveRequests leaves={leaves} setLeaves={setLeaves} />)}</Route><Route path="/hr/attendance">{hrPage(<HRAttendance attendance={attendance} employees={employees} />)}</Route><Route path="/hr/reports">{hrPage(<HRReports attendance={attendance} leaves={leaves} />)}</Route><Route path="/settings">{page(<SettingsPage role={role} currentUser={currentUser} setEmployees={setEmployees} />)}</Route><Route><BackendSignIn setRole={setRole} onSignIn={signIn} /></Route></Switch>;
+  const handleCurrentUserProfileUpdated = (patch: Partial<AuthUser>) => {
+    setCurrentUser((prev) => (prev ? { ...prev, ...patch } : prev));
+  };
+
+  return <Switch><Route path="/"><BackendSignIn setRole={setRole} onSignIn={signIn} /></Route><Route path="/employee/dashboard">{page(<EmployeeDashboard employees={employees} attendance={attendance} leaves={leaves} currentUser={currentUser} onResumeUpdated={handleCurrentUserResumeUpdated} />)}</Route><Route path="/employee/attendance">{page(<EmployeeAttendance attendance={attendance} setAttendance={setAttendance} currentUser={currentUser} employees={employees} />)}</Route><Route path="/employee/leave">{page(<EmployeeLeave leaves={leaves} setLeaves={setLeaves} currentUser={currentUser} employees={employees} />)}</Route><Route path="/employee/profile">{page(<EmployeeProfile role={role} employees={employees} setEmployees={setEmployees} currentUser={currentUser} onResumeUpdated={handleCurrentUserResumeUpdated} onProfileUpdated={handleCurrentUserProfileUpdated} />)}</Route><Route path="/manager/dashboard">{page(<ManagerDashboard leaves={leaves} setLeaves={setLeaves} />)}</Route><Route path="/manager/leave-review">{page(<ManagerLeaveReview leaves={leaves} setLeaves={setLeaves} />)}</Route><Route path="/hr/dashboard">{hrPage(<HRDashboard employees={employees} attendance={attendance} leaves={leaves} />)}</Route><Route path="/hr/registrations">{hrPage(<HRRegistrationsPage setEmployees={setEmployees} />)}</Route><Route path="/hr/employees">{hrPage(<HREmployees employees={employees} setEmployees={setEmployees} />)}</Route><Route path="/hr/managers">{hrPage(<HRManagers employees={employees} setEmployees={setEmployees} />)}</Route><Route path="/hr/access">{hrPage(<HRAccessPage />)}</Route><Route path="/hr/leave-requests">{hrPage(<HRLeaveRequests leaves={leaves} setLeaves={setLeaves} />)}</Route><Route path="/hr/attendance">{hrPage(<HRAttendance attendance={attendance} employees={employees} />)}</Route><Route path="/hr/reports">{hrPage(<HRReports attendance={attendance} leaves={leaves} />)}</Route><Route path="/settings">{page(<SettingsPage role={role} currentUser={currentUser} setEmployees={setEmployees} />)}</Route><Route><BackendSignIn setRole={setRole} onSignIn={signIn} /></Route></Switch>;
 }
 function Router() { return <ErrorBoundary resetKey={window.location.pathname}><AppContent /></ErrorBoundary>; }
 function App() { return <QueryClientProvider client={queryClient}><TooltipProvider><WouterRouter base={import.meta.env.BASE_URL.replace(/\/$/, '')}><Router /></WouterRouter><Toaster /></TooltipProvider></QueryClientProvider>; }

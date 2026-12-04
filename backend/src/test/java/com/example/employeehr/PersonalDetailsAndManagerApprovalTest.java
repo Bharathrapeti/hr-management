@@ -457,7 +457,7 @@ class PersonalDetailsAndManagerApprovalTest {
 
     @Test
     void usersIncludesJobRoleAndResumeFileName() {
-        when(jdbc.query(contains("job_role, age, gender, resume_file_name FROM users"), any(RowMapper.class)))
+        when(jdbc.query(contains("job_role, age, gender, resume_file_name, mobile_number FROM users"), any(RowMapper.class)))
                 .thenAnswer(inv -> {
                     RowMapper<?> mapper = inv.getArgument(1);
                     java.sql.ResultSet rs = mock(java.sql.ResultSet.class);
@@ -474,6 +474,7 @@ class PersonalDetailsAndManagerApprovalTest {
                     when(rs.getInt(10)).thenReturn(27);
                     when(rs.getString(11)).thenReturn("MALE");
                     when(rs.getString(12)).thenReturn("sam_cv.pdf");
+                    when(rs.getString(13)).thenReturn("+1 (555) 234-5678");
                     return List.of(mapper.mapRow(rs, 1));
                 });
 
@@ -481,6 +482,7 @@ class PersonalDetailsAndManagerApprovalTest {
         assertThat(users).hasSize(1);
         assertThat(users.getFirst().jobRole()).isEqualTo("Backend Engineer");
         assertThat(users.getFirst().resumeFileName()).isEqualTo("sam_cv.pdf");
+        assertThat(users.getFirst().mobileNumber()).isEqualTo("+1 (555) 234-5678");
     }
 
     @Test
@@ -533,5 +535,42 @@ class PersonalDetailsAndManagerApprovalTest {
                 .isEqualTo("application/vnd.openxmlformats-officedocument.wordprocessingml.document");
         assertThat(response.getHeaders().getFirst("Content-Disposition"))
                 .isEqualTo("attachment; filename=\"candidate_cv.docx\"");
+    }
+
+    @Test
+    void updateOwnPersonalDetailsUpdatesEmployeeRecordInDatabase() {
+        when(jdbc.update(contains("SET name = COALESCE(?, name)"),
+                eq("Bharath Rapeti"), eq("Bharath"), eq("Rapeti"), eq("MALE"),
+                any(), eq("123 Main St"), eq("+91 9876543210"), eq(77L)))
+                .thenReturn(1);
+        when(jdbc.query(contains("SELECT user_id, employee_id, name, email, gender"), any(RowMapper.class), eq(77L)))
+                .thenAnswer(inv -> {
+                    RowMapper<?> mapper = inv.getArgument(1);
+                    java.sql.ResultSet rs = mock(java.sql.ResultSet.class);
+                    when(rs.getLong(1)).thenReturn(77L);
+                    when(rs.getString(2)).thenReturn("EMP-1077");
+                    when(rs.getString(3)).thenReturn("Bharath Rapeti");
+                    when(rs.getString(4)).thenReturn("rapetibharath222@gmail.com");
+                    when(rs.getString(5)).thenReturn("MALE");
+                    when(rs.getDate(6)).thenReturn(null);
+                    when(rs.getString(7)).thenReturn("123 Main St");
+                    when(rs.getString(8)).thenReturn("+91 9876543210");
+                    when(rs.getString(9)).thenReturn("EMPLOYEE");
+                    when(rs.getString(10)).thenReturn("ACTIVE");
+                    when(rs.getString(11)).thenReturn("Bharath");
+                    when(rs.getString(12)).thenReturn("Rapeti");
+                    when(rs.getString(13)).thenReturn("Software Engineer");
+                    when(rs.getString(14)).thenReturn("bharath_resume.pdf");
+                    when(rs.getObject(15)).thenReturn(24);
+                    when(rs.getInt(15)).thenReturn(24);
+                    return List.of(mapper.mapRow(rs, 1));
+                });
+
+        var details = hrService.updateOwnPersonalDetails(
+                77L, "Bharath Rapeti", "MALE", null, "123 Main St", "+91 9876543210");
+
+        assertThat(details.mobileNumber()).isEqualTo("+91 9876543210");
+        assertThat(details.residentialAddress()).isEqualTo("123 Main St");
+        assertThat(details.jobRole()).isEqualTo("Software Engineer");
     }
 }

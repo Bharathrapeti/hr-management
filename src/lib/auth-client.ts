@@ -14,6 +14,7 @@ export type AuthUser = {
   age?: number | null;
   gender?: string | null;
   resumeFileName?: string | null;
+  mobileNumber?: string | null;
 };
 export type AuthMessage = { message: string };
 
@@ -151,4 +152,133 @@ export async function authRequest<T>(
   }
 
   return body as T;
+}
+
+export type DirectoryStatus = 'Active' | 'Inactive';
+
+export type DirectoryEmployee = {
+  id: string;
+  name: string;
+  email: string;
+  phone: string;
+  department: string;
+  designation: string;
+  joiningDate: string;
+  status: DirectoryStatus;
+};
+
+export type BackendUserSummary = {
+  id: number;
+  name: string;
+  email: string;
+  role: string;
+  status: string;
+  employeeId?: string | null;
+  firstName?: string | null;
+  lastName?: string | null;
+  jobRole?: string | null;
+  age?: number | null;
+  gender?: string | null;
+  resumeFileName?: string | null;
+  mobileNumber?: string | null;
+};
+
+export type BackendManagerPayload = {
+  id: number;
+  name: string;
+  email: string;
+  role: string;
+  status: string;
+  employeeId?: string;
+  assignedCount: number;
+  permissions: string[];
+  firstName?: string | null;
+  lastName?: string | null;
+  jobRole?: string | null;
+  age?: number | null;
+  gender?: string | null;
+  resumeFileName?: string | null;
+  mobileNumber?: string | null;
+};
+
+export type ManagerDirectorySummary = {
+  id: number | string;
+  name: string;
+  email: string;
+  employeeId?: string | null;
+  department?: string;
+  role: string;
+  status: DirectoryStatus;
+  assignedCount: number;
+  permissions: string[];
+  firstName?: string | null;
+  lastName?: string | null;
+  jobRole?: string | null;
+  age?: number | null;
+  gender?: string | null;
+  resumeFileName?: string | null;
+  mobileNumber?: string | null;
+};
+
+export const SEED_DEMO_EMAILS = new Set([
+  'maya.chen@northstar.edu',
+  'jon.bell@northstar.edu',
+  'priya.nair@northstar.edu',
+  'elliot.hart@northstar.edu',
+  'marcus.vance@northstar.edu',
+  'elena.rostova@northstar.edu',
+]);
+
+export function mapBackendUsersToEmployees(
+  users: BackendUserSummary[],
+  prev: DirectoryEmployee[],
+  defaultDate: string
+): DirectoryEmployee[] {
+  const existingByEmail = new Map<string, DirectoryEmployee>();
+  prev.forEach((e) => existingByEmail.set(e.email.toLowerCase(), e));
+
+  return users
+    .filter((u) => u.role === 'EMPLOYEE')
+    .map((u) => {
+      const existing = existingByEmail.get(u.email.toLowerCase());
+      return {
+        id: u.employeeId || existing?.id || `EMP-${1042 + u.id}`,
+        name: u.name,
+        email: u.email,
+        phone: u.mobileNumber || existing?.phone || '—',
+        department: existing?.department || 'Student Services',
+        designation: u.jobRole || existing?.designation || 'Employee',
+        joiningDate: existing?.joiningDate || defaultDate,
+        status: u.status === 'ACTIVE' ? 'Active' : 'Inactive',
+      };
+    });
+}
+
+export function mapBackendManagersToSummaries(
+  data: BackendManagerPayload[],
+  prev: ManagerDirectorySummary[]
+): ManagerDirectorySummary[] {
+  const existingByEmail = new Map<string, ManagerDirectorySummary>();
+  prev.forEach((m) => existingByEmail.set(m.email.toLowerCase(), m));
+
+  return data.map((d) => {
+    const existing = existingByEmail.get(d.email.toLowerCase());
+    return {
+      id: d.id,
+      name: d.name,
+      email: d.email,
+      employeeId: d.employeeId || existing?.employeeId,
+      department: existing?.department || 'Operations',
+      role: d.jobRole || existing?.role || 'Manager',
+      status: d.status === 'ACTIVE' ? 'Active' : 'Inactive',
+      assignedCount: d.assignedCount,
+      permissions: d.permissions && d.permissions.length > 0 ? d.permissions : existing?.permissions || [],
+      firstName: d.firstName ?? existing?.firstName,
+      lastName: d.lastName ?? existing?.lastName,
+      jobRole: d.jobRole ?? existing?.jobRole,
+      age: d.age ?? existing?.age,
+      gender: d.gender ?? existing?.gender,
+      resumeFileName: d.resumeFileName ?? existing?.resumeFileName,
+    };
+  });
 }

@@ -6,6 +6,7 @@ import com.example.employeehr.hr.service.HrManagementService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
+import java.time.LocalDate;
 import java.util.List;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.Authentication;
@@ -30,6 +31,20 @@ public class EmployeeController {
     public HrManagementService.PersonalDetailsView personalDetails(Authentication authentication) {
         AuthUser user = (AuthUser) authentication.getPrincipal();
         return hrManagementService.getPersonalDetails(user.id());
+    }
+
+    @PutMapping("/personal-details")
+    public HrManagementService.PersonalDetailsView updatePersonalDetails(
+            @Valid @RequestBody UpdateOwnPersonalDetailsRequest request,
+            Authentication authentication) {
+        AuthUser user = (AuthUser) authentication.getPrincipal();
+        return hrManagementService.updateOwnPersonalDetails(
+                user.id(),
+                request.name(),
+                request.gender(),
+                request.dateOfBirth(),
+                request.residentialAddress(),
+                request.mobileNumber());
     }
 
     @GetMapping("/resume")
@@ -93,4 +108,10 @@ public class EmployeeController {
             @Size(max = 100) String resumeContentType,
             Long resumeFileSize,
             @NotBlank String resumeData) {}
+    public record UpdateOwnPersonalDetailsRequest(
+            @Size(max = 160) String name,
+            @Size(max = 32) String gender,
+            LocalDate dateOfBirth,
+            @Size(max = 500) String residentialAddress,
+            @Size(max = 32) String mobileNumber) {}
 }

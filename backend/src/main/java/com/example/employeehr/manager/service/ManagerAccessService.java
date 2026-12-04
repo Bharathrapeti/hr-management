@@ -75,7 +75,7 @@ public class ManagerAccessService {
                     SELECT r.request_id, r.status, r.submitted_at, r.reviewed_at, r.review_reason,
                            u.user_id, u.name, u.email, u.employee_id,
                            hr.user_id, hr.name,
-                           u.job_role, u.age, u.gender, u.resume_file_name
+                           u.job_role, u.age, u.gender, u.resume_file_name, u.mobile_number
                     FROM manager_access_requests r
                     LEFT JOIN users u ON u.user_id = r.requesting_user_id
                     LEFT JOIN users hr ON hr.user_id = r.reviewed_by_hr_user_id
@@ -249,6 +249,7 @@ public class ManagerAccessService {
         Integer age = null;
         String gender = null;
         String resumeFileName = null;
+        String mobileNumber = null;
 
         try {
             int colCount = rs.getMetaData().getColumnCount();
@@ -262,6 +263,7 @@ public class ManagerAccessService {
             if (colCount >= 13 && rs.getObject(13) != null) age = rs.getInt(13);
             if (colCount >= 14) gender = rs.getString(14);
             if (colCount >= 15) resumeFileName = rs.getString(15);
+            if (colCount >= 16) mobileNumber = rs.getString(16);
         } catch (Exception ignored) {}
 
         boolean isDirectSignup = reason != null && reason.contains("Manager Registration");
@@ -272,7 +274,7 @@ public class ManagerAccessService {
                 id, status, submittedAt, reviewedAt, reason,
                 requesterUserId, requesterName, requesterEmail, requesterEmployeeId,
                 reviewerHrUserId, reviewerName, requestType, requestedPermissions,
-                jobRole, age, gender, resumeFileName
+                jobRole, age, gender, resumeFileName, mobileNumber
         );
     }
 
@@ -293,19 +295,29 @@ public class ManagerAccessService {
             String jobRole,
             Integer age,
             String gender,
-            String resumeFileName) {
+            String resumeFileName,
+            String mobileNumber) {
+
+        public AccessRequest(long id, String status, Instant submittedAt, Instant reviewedAt, String reviewReason,
+                Long requesterUserId, String requesterName, String requesterEmail, String requesterEmployeeId,
+                Long reviewerHrUserId, String reviewerName, String requestType, String requestedPermissions,
+                String jobRole, Integer age, String gender, String resumeFileName) {
+            this(id, status, submittedAt, reviewedAt, reviewReason, requesterUserId, requesterName, requesterEmail,
+                    requesterEmployeeId, reviewerHrUserId, reviewerName, requestType, requestedPermissions,
+                    jobRole, age, gender, resumeFileName, null);
+        }
 
         public AccessRequest(long id, String status, Instant submittedAt, Instant reviewedAt, String reviewReason,
                 Long requesterUserId, String requesterName, String requesterEmail, String requesterEmployeeId,
                 Long reviewerHrUserId, String reviewerName, String requestType, String requestedPermissions) {
             this(id, status, submittedAt, reviewedAt, reviewReason, requesterUserId, requesterName, requesterEmail,
                     requesterEmployeeId, reviewerHrUserId, reviewerName, requestType, requestedPermissions,
-                    null, null, null, null);
+                    null, null, null, null, null);
         }
 
         public AccessRequest(long id, String status, Instant submittedAt, Instant reviewedAt, String reviewReason) {
             this(id, status, submittedAt, reviewedAt, reviewReason, null, null, null, null, null, null, null, null,
-                    null, null, null, null);
+                    null, null, null, null, null);
         }
     }
 

@@ -33,7 +33,7 @@ public class AuthController {
             throw new IllegalArgumentException("Passwords do not match.");
         }
         if (request.firstName() != null || request.jobRole() != null || request.resumeFileName() != null
-                || request.age() != null || request.gender() != null) {
+                || request.age() != null || request.gender() != null || request.mobileNumber() != null) {
             authService.signup(request);
         } else if (request.accountType() != null && !request.accountType().isBlank() && !"EMPLOYEE".equalsIgnoreCase(request.accountType())) {
             authService.signup(request.name(), request.email(), request.password(), request.accountType());
@@ -162,9 +162,17 @@ public class AuthController {
             String resumeFileName,
             String resumeContentType,
             Long resumeFileSize,
-            String resumeData) {
+            String resumeData,
+            String mobileNumber) {
+        public SignupRequest(String name, String firstName, String lastName, String email, String password,
+                String confirmPassword, String accountType, String jobRole, Integer age, String gender,
+                String resumeFileName, String resumeContentType, Long resumeFileSize, String resumeData) {
+            this(name, firstName, lastName, email, password, confirmPassword, accountType, jobRole, age, gender,
+                    resumeFileName, resumeContentType, resumeFileSize, resumeData, null);
+        }
+
         public SignupRequest(String name, String email, String password, String accountType) {
-            this(name, null, null, email, password, null, accountType, null, null, null, null, null, null, null);
+            this(name, null, null, email, password, null, accountType, null, null, null, null, null, null, null, null);
         }
 
         public SignupRequest(String name, String email, String password) {
@@ -213,15 +221,22 @@ public class AuthController {
 
     public record LoginResponse(long id, String name, String email, String role,
             java.util.List<String> effectiveRoles, java.util.List<String> permissions, String employeeId,
-            String firstName, String lastName, String jobRole, Integer age, String gender, String resumeFileName) {
+            String firstName, String lastName, String jobRole, Integer age, String gender, String resumeFileName,
+            String mobileNumber) {
+        public LoginResponse(long id, String name, String email, String role,
+                java.util.List<String> effectiveRoles, java.util.List<String> permissions, String employeeId,
+                String firstName, String lastName, String jobRole, Integer age, String gender, String resumeFileName) {
+            this(id, name, email, role, effectiveRoles, permissions, employeeId, firstName, lastName, jobRole, age, gender, resumeFileName, null);
+        }
+
         public LoginResponse(long id, String name, String email, String role,
                 java.util.List<String> effectiveRoles, java.util.List<String> permissions, String employeeId) {
-            this(id, name, email, role, effectiveRoles, permissions, employeeId, null, null, null, null, null, null);
+            this(id, name, email, role, effectiveRoles, permissions, employeeId, null, null, null, null, null, null, null);
         }
 
         public LoginResponse(long id, String name, String email, String role,
                 java.util.List<String> effectiveRoles, java.util.List<String> permissions) {
-            this(id, name, email, role, effectiveRoles, permissions, null, null, null, null, null, null, null);
+            this(id, name, email, role, effectiveRoles, permissions, null, null, null, null, null, null, null, null);
         }
     }
 

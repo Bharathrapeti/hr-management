@@ -10,6 +10,8 @@ import java.time.Instant;
 import java.util.Base64;
 import java.util.HexFormat;
 import java.util.List;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
@@ -20,6 +22,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class AuthService {
+    private static final Logger log = LoggerFactory.getLogger(AuthService.class);
     private final JdbcTemplate jdbc;
     private final PasswordEncoder passwordEncoder;
     private final OtpService otpService;
@@ -61,7 +64,8 @@ public class AuthService {
 
         signup(fullName, first, last, request.email(), request.password(), request.accountType(),
                 request.jobRole(), request.age(), request.gender(),
-                request.resumeFileName(), request.resumeContentType(), request.resumeFileSize(), request.resumeData());
+                request.resumeFileName(), request.resumeContentType(), request.resumeFileSize(), request.resumeData(),
+                request.mobileNumber());
     }
 
     @Transactional
@@ -78,13 +82,22 @@ public class AuthService {
             first = p[0];
             last = p[1];
         }
-        signup(name, first, last, email, password, accountType, null, null, null, null, null, null, null);
+        signup(name, first, last, email, password, accountType, null, null, null, null, null, null, null, null);
     }
 
     @Transactional
     public void signup(String name, String firstName, String lastName, String email, String password, String accountType,
                        String jobRole, Integer age, String gender,
                        String resumeFileName, String resumeContentType, Long resumeFileSize, String resumeData) {
+        signup(name, firstName, lastName, email, password, accountType, jobRole, age, gender,
+                resumeFileName, resumeContentType, resumeFileSize, resumeData, null);
+    }
+
+    @Transactional
+    public void signup(String name, String firstName, String lastName, String email, String password, String accountType,
+                       String jobRole, Integer age, String gender,
+                       String resumeFileName, String resumeContentType, Long resumeFileSize, String resumeData,
+                       String mobileNumber) {
         validatePassword(password);
         String normalizedEmail = normalizeEmail(email);
         boolean isManager = "MANAGER".equalsIgnoreCase(accountType);
@@ -111,6 +124,7 @@ public class AuthService {
         String cleanResumeType = cleanResumeName != null
                 ? truncate(HrManagementService.inferResumeContentType(cleanResumeName, resumeContentType), 100)
                 : truncate(resumeContentType != null && !resumeContentType.isBlank() ? resumeContentType.trim() : null, 100);
+        String cleanMobile = truncate(mobileNumber != null && !mobileNumber.isBlank() ? mobileNumber.trim() : null, 32);
         String reviewReason = isManager ? "MANAGER_REGISTRATION" : null;
         String encodedPass = passwordEncoder.encode(password);
         final String finalGender = normalizedGender;
@@ -124,7 +138,7 @@ public class AuthService {
                     jdbc.update("""
                                 UPDATE users
                                 SET name = ?, first_name = ?, last_name = ?, password_hash = ?, review_reason = ?,
-                                    job_role = ?, age = ?, gender = ?,
+                                    job_role = ?, age = ?, gender = ?, mobile_number = COALESCE(?, mobile_number),
                                     resume_file_name = COALESCE(?, resume_file_name),
                                     resume_content_type = COALESCE(?, resume_content_type),
                                     resume_file_size = COALESCE(?, resume_file_size),
@@ -133,10 +147,11 @@ public class AuthService {
                                 WHERE user_id = ? AND status = 'INACTIVE'
                                 """,
                             cleanName, cleanFirst, cleanLast, encodedPass, reviewReason,
-                            cleanRole, age, finalGender,
+                            cleanRole, age, finalGender, cleanMobile,
                             cleanResumeName, cleanResumeType, resumeFileSize, resumeData,
                             user.id());
-                } catch (org.springframework.jdbc.BadSqlGrammarException ignored) {
+                } catch (org.springframework.jdbc.BadSqlGrammarException ex) {
+                    log.warn("INACTIVE signup update fell back to legacy columns for email={}: {}", normalizedEmail, ex.getMessage());
                     // Preserve OTP resend flow on legacy schemas without V5 profile columns
                     jdbc.update("UPDATE users SET name = ?, password_hash = ?, updated_at = UTC_TIMESTAMP() WHERE user_id = ? AND status = 'INACTIVE'",
                             cleanName, encodedPass, user.id());
@@ -159,8 +174,8 @@ public class AuthService {
                     var statement = connection.prepareStatement(
                             """
                             INSERT INTO users (name, first_name, last_name, email, password_hash, role, status, review_reason,
-                                               job_role, age, gender, resume_file_name, resume_content_type, resume_file_size, resume_data)
-                            VALUES (?, ?, ?, ?, ?, 'EMPLOYEE', 'INACTIVE', ?, ?, ?, ?, ?, ?, ?, ?)
+                                               job_role, age, gender, mobile_number, resume_file_name, resume_content_type, resume_file_size, resume_data)
+                            VALUES (?, ?, ?, ?, ?, 'EMPLOYEE', 'INACTIVE', ?, ?, ?, ?, ?, ?, ?, ?, ?)
                             """,
                             java.sql.Statement.RETURN_GENERATED_KEYS);
                     statement.setString(1, cleanName);
@@ -172,13 +187,15 @@ public class AuthService {
                     statement.setString(7, cleanRole);
                     if (age != null) statement.setInt(8, age); else statement.setNull(8, java.sql.Types.INTEGER);
                     statement.setString(9, finalGender);
-                    statement.setString(10, cleanResumeName);
-                    statement.setString(11, cleanResumeType);
-                    if (resumeFileSize != null) statement.setLong(12, resumeFileSize); else statement.setNull(12, java.sql.Types.BIGINT);
-                    statement.setString(13, resumeData);
+                    statement.setString(10, cleanMobile);
+                    statement.setString(11, cleanResumeName);
+                    statement.setString(12, cleanResumeType);
+                    if (resumeFileSize != null) statement.setLong(13, resumeFileSize); else statement.setNull(13, java.sql.Types.BIGINT);
+                    statement.setString(14, resumeData);
                     return statement;
                 }, keyHolder);
             } catch (org.springframework.jdbc.BadSqlGrammarException ex) {
+                log.warn("Signup insert fell back to legacy columns for email={}: {}", normalizedEmail, ex.getMessage());
                 // Fallback for schemas without V5 profile columns
                 try {
                     jdbc.update(connection -> {
@@ -327,16 +344,18 @@ public class AuthService {
         Integer age = null;
         String gender = null;
         String resumeFileName = null;
+        String mobileNumber = null;
         try {
             var details = jdbc.query(
-                    "SELECT first_name, last_name, job_role, age, gender, resume_file_name FROM users WHERE user_id = ?",
+                    "SELECT first_name, last_name, job_role, age, gender, resume_file_name, mobile_number FROM users WHERE user_id = ?",
                     (rs, row) -> new Object[]{
                             rs.getString(1),
                             rs.getString(2),
                             rs.getString(3),
                             rs.getObject(4) != null ? rs.getInt(4) : null,
                             rs.getString(5),
-                            rs.getString(6)
+                            rs.getString(6),
+                            rs.getString(7)
                     }, user.id());
             if (!details.isEmpty()) {
                 Object[] row = details.getFirst();
@@ -346,12 +365,35 @@ public class AuthService {
                 age = (Integer) row[3];
                 gender = (String) row[4];
                 resumeFileName = (String) row[5];
+                mobileNumber = (String) row[6];
             }
-        } catch (Exception ignored) {}
+        } catch (Exception ex) {
+            try {
+                var details = jdbc.query(
+                        "SELECT first_name, last_name, job_role, age, gender, resume_file_name FROM users WHERE user_id = ?",
+                        (rs, row) -> new Object[]{
+                                rs.getString(1),
+                                rs.getString(2),
+                                rs.getString(3),
+                                rs.getObject(4) != null ? rs.getInt(4) : null,
+                                rs.getString(5),
+                                rs.getString(6)
+                        }, user.id());
+                if (!details.isEmpty()) {
+                    Object[] row = details.getFirst();
+                    firstName = (String) row[0];
+                    lastName = (String) row[1];
+                    jobRole = (String) row[2];
+                    age = (Integer) row[3];
+                    gender = (String) row[4];
+                    resumeFileName = (String) row[5];
+                }
+            } catch (Exception ignored) {}
+        }
 
         return new AuthController.LoginResponse(
                 user.id(), user.name(), user.email(), effectiveRole, roles, permissions, employeeId,
-                firstName, lastName, jobRole, age, gender, resumeFileName
+                firstName, lastName, jobRole, age, gender, resumeFileName, mobileNumber
         );
     }
 

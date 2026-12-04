@@ -6,6 +6,8 @@ import {
   getInMemoryCsrfToken,
   setInMemoryCsrfToken,
   resetCsrfState,
+  mapBackendUsersToEmployees,
+  mapBackendManagersToSummaries,
 } from './auth-client.ts';
 
 test('CSRF lifecycle and synchronization regression tests', async (t) => {
@@ -922,5 +924,81 @@ test('CSRF lifecycle and synchronization regression tests', async (t) => {
     const dlRes = await fetch('http://localhost:8080/api/employee/resume?download=true');
     assert.equal(dlRes.status, 200);
     assert.equal(dlRes.headers.get('Content-Disposition'), 'attachment; filename="my_new_resume.pdf"');
+  });
+
+  await t.test('HR directory sync removes deleted and unbacked demo employees and managers', async () => {
+    const staleCachedEmployees = [
+      { id: 'EMP-1042', name: 'Maya Chen', email: 'maya.chen@northstar.edu', phone: '+1', department: 'Student Services', designation: 'Coordinator', joiningDate: '2023-08-14', status: 'Active' as const },
+      { id: 'EMP-1037', name: 'Jon Bell', email: 'jon.bell@northstar.edu', phone: '+1', department: 'Admissions', designation: 'Specialist', joiningDate: '2022-04-11', status: 'Active' as const },
+    ];
+
+    // When all employees are deleted in backend (only HR_ADMIN remains), directory must become empty
+    const emptyDir = mapBackendUsersToEmployees(
+      [{ id: 1, name: 'RB', email: 'hr@northstar.edu', role: 'HR_ADMIN', status: 'ACTIVE' }],
+      staleCachedEmployees,
+      '2026-12-04'
+    );
+    assert.deepEqual(emptyDir, []);
+
+    // When only real backend employees exist, deleted/demo records must not be retained
+    const activeDir = mapBackendUsersToEmployees(
+      [
+        { id: 1, name: 'RB', email: 'hr@northstar.edu', role: 'HR_ADMIN', status: 'ACTIVE' },
+        { id: 12, name: 'Alex Rawles', email: 'alex@northstar.edu', role: 'EMPLOYEE', status: 'ACTIVE', employeeId: 'EMP-2001', jobRole: 'Engineer', mobileNumber: '+1-555-0199' },
+      ],
+      staleCachedEmployees,
+      '2026-12-04'
+    );
+    assert.equal(activeDir.length, 1);
+    assert.equal(activeDir[0].email, 'alex@northstar.edu');
+    assert.equal(activeDir[0].designation, 'Engineer');
+    assert.equal(activeDir[0].phone, '+1-555-0199');
+
+    // Empty backend managers list clears any stale/deleted cached managers
+    const emptyManagers = mapBackendManagersToSummaries([], [
+      { id: 101, name: 'Jon Bell', email: 'jon.bell@northstar.edu', department: 'Admissions', role: 'Manager', status: 'Active', assignedCount: 2, permissions: [] },
+    ]);
+    assert.deepEqual(emptyManagers, []);
+  });
+
+  await t.test('Employee profile self-update persists changes via PUT /api/employee/personal-details', async () => {
+    setInMemoryCsrfToken('mock-csrf-token');
+    let sentBody: Record<string, unknown> | null = null;
+
+    globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
+      if (url.toString().endsWith('/api/employee/personal-details') && init?.method === 'PUT') {
+        sentBody = JSON.parse(String(init.body));
+        return new Response(JSON.stringify({
+          userId: 77,
+          employeeId: 'EMP-1077',
+          name: sentBody?.name,
+          email: 'bharath@northstar.edu',
+          gender: sentBody?.gender,
+          mobileNumber: sentBody?.mobileNumber,
+          residentialAddress: sentBody?.residentialAddress,
+          jobRole: 'Software Engineer',
+          age: 24,
+          resumeFileName: 'cv.pdf',
+        }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    }) as typeof fetch;
+
+    const updated = await authRequest<{ mobileNumber: string; gender: string; residentialAddress: string }>(
+      '/api/employee/personal-details',
+      {
+        method: 'PUT',
+        body: JSON.stringify({
+          name: 'Bharath Rapeti',
+          gender: 'MALE',
+          mobileNumber: '+91 9876543210',
+          residentialAddress: '123 Main St',
+        }),
+      }
+    );
+
+    assert.equal(updated.mobileNumber, '+91 9876543210');
+    assert.equal(updated.residentialAddress, '123 Main St');
+    assert.equal(sentBody?.mobileNumber, '+91 9876543210');
   });
 });

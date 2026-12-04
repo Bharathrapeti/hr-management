@@ -8,6 +8,8 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
 import javax.sql.DataSource;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -43,6 +45,7 @@ public class SchemaAutoMigrationRunner implements ApplicationRunner {
         REQUIRED_USER_COLUMNS.put("resume_data", "LONGTEXT NULL");
     }
 
+    private static final Logger log = LoggerFactory.getLogger(SchemaAutoMigrationRunner.class);
     private final JdbcTemplate jdbc;
 
     public SchemaAutoMigrationRunner(JdbcTemplate jdbc) {
@@ -58,6 +61,12 @@ public class SchemaAutoMigrationRunner implements ApplicationRunner {
         try (Connection connection = dataSource.getConnection()) {
             DatabaseMetaData metaData = connection.getMetaData();
             String catalog = connection.getCatalog();
+            if (catalog == null || catalog.isBlank()) {
+                try {
+                    catalog = jdbc.queryForObject("SELECT DATABASE()", String.class);
+                } catch (Exception ignored) {
+                }
+            }
             if (!hasTable(metaData, catalog, "users")) {
                 return;
             }
@@ -66,8 +75,8 @@ public class SchemaAutoMigrationRunner implements ApplicationRunner {
             ensureMysqlEnumColumns(metaData, catalog);
             ensureCorrectionRequestsTable(metaData, catalog);
             ensureManagerTables(metaData, catalog);
-        } catch (Exception ignored) {
-            // Non-blocking safety check
+        } catch (Exception ex) {
+            log.warn("Schema auto-migration safety check encountered an issue: {}", ex.getMessage());
         }
     }
 
@@ -77,7 +86,8 @@ public class SchemaAutoMigrationRunner implements ApplicationRunner {
             if (!existingColumns.contains(entry.getKey().toLowerCase())) {
                 try {
                     jdbc.execute("ALTER TABLE users ADD COLUMN " + entry.getKey() + " " + entry.getValue());
-                } catch (Exception ignored) {
+                } catch (Exception ex) {
+                    log.warn("Could not add column users.{}: {}", entry.getKey(), ex.getMessage());
                 }
             }
         }
@@ -282,6 +292,19 @@ public class SchemaAutoMigrationRunner implements ApplicationRunner {
 
     private Set<String> loadColumns(DatabaseMetaData metaData, String catalog, String tableName) throws Exception {
         Set<String> columns = new HashSet<>();
+        if (catalog != null && !catalog.isBlank()) {
+            try {
+                var infoCols = jdbc.queryForList(
+                        "SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = ? AND LOWER(TABLE_NAME) = LOWER(?)",
+                        String.class, catalog, tableName);
+                for (String col : infoCols) {
+                    if (col != null) {
+                        columns.add(col.toLowerCase());
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+        }
         for (String candidate : new String[] {tableName, tableName.toUpperCase()}) {
             try (ResultSet rs = metaData.getColumns(catalog, null, candidate, null)) {
                 while (rs.next()) {

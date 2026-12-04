@@ -33,7 +33,7 @@ public class HrManagementService {
     public List<UserView> users() {
         try {
             return jdbc.query(
-                    "SELECT user_id, name, email, role, status, employee_id, first_name, last_name, job_role, age, gender, resume_file_name FROM users ORDER BY name",
+                    "SELECT user_id, name, email, role, status, employee_id, first_name, last_name, job_role, age, gender, resume_file_name, mobile_number FROM users ORDER BY name",
                     (rs, row) -> new UserView(
                             rs.getLong(1),
                             rs.getString(2),
@@ -46,12 +46,32 @@ public class HrManagementService {
                             rs.getString(9),
                             rs.getObject(10) != null ? rs.getInt(10) : null,
                             rs.getString(11),
-                            rs.getString(12)
+                            rs.getString(12),
+                            rs.getString(13)
                     ));
         } catch (BadSqlGrammarException ex) {
-            return jdbc.query("SELECT user_id, name, email, role, status, employee_id FROM users ORDER BY name",
-                    (rs, row) -> new UserView(rs.getLong(1), rs.getString(2), rs.getString(3),
-                            rs.getString(4), rs.getString(5), rs.getString(6)));
+            try {
+                return jdbc.query(
+                        "SELECT user_id, name, email, role, status, employee_id, first_name, last_name, job_role, age, gender, resume_file_name FROM users ORDER BY name",
+                        (rs, row) -> new UserView(
+                                rs.getLong(1),
+                                rs.getString(2),
+                                rs.getString(3),
+                                rs.getString(4),
+                                rs.getString(5),
+                                rs.getString(6),
+                                rs.getString(7),
+                                rs.getString(8),
+                                rs.getString(9),
+                                rs.getObject(10) != null ? rs.getInt(10) : null,
+                                rs.getString(11),
+                                rs.getString(12)
+                        ));
+            } catch (BadSqlGrammarException ex2) {
+                return jdbc.query("SELECT user_id, name, email, role, status, employee_id FROM users ORDER BY name",
+                        (rs, row) -> new UserView(rs.getLong(1), rs.getString(2), rs.getString(3),
+                                rs.getString(4), rs.getString(5), rs.getString(6)));
+            }
         }
     }
 
@@ -70,7 +90,7 @@ public class HrManagementService {
         try {
             return jdbc.query("""
                     SELECT DISTINCT u.user_id, u.name, u.email, u.role, u.status, u.employee_id,
-                           u.first_name, u.last_name, u.job_role, u.age, u.gender, u.resume_file_name
+                           u.first_name, u.last_name, u.job_role, u.age, u.gender, u.resume_file_name, u.mobile_number
                     FROM users u
                     JOIN manager_access_requests r ON r.requesting_user_id = u.user_id
                     WHERE u.role = 'EMPLOYEE' AND r.status = 'APPROVED'
@@ -102,7 +122,8 @@ public class HrManagementService {
                                 rs.getString(9),
                                 rs.getObject(10) != null ? rs.getInt(10) : null,
                                 rs.getString(11),
-                                rs.getString(12)
+                                rs.getString(12),
+                                rs.getString(13)
                         );
                     });
         } catch (BadSqlGrammarException ex) {
@@ -497,6 +518,56 @@ public class HrManagementService {
     }
 
     @Transactional
+    public PersonalDetailsView updateOwnPersonalDetails(long userId, String name, String gender, LocalDate dateOfBirth, String residentialAddress, String mobileNumber) {
+        String cleanName = name != null && !name.isBlank() ? name.trim() : null;
+        if (cleanName != null && cleanName.length() > 160) {
+            throw new IllegalArgumentException("Name must not exceed 160 characters.");
+        }
+        String normalizedGender = normalizeGender(gender);
+        String cleanAddress = residentialAddress != null && !residentialAddress.isBlank() ? residentialAddress.trim() : null;
+        if (cleanAddress != null && cleanAddress.length() > 500) {
+            cleanAddress = cleanAddress.substring(0, 500);
+        }
+        String cleanMobile = mobileNumber != null && !mobileNumber.isBlank() ? mobileNumber.trim() : null;
+        if (cleanMobile != null && cleanMobile.length() > 32) {
+            cleanMobile = cleanMobile.substring(0, 32);
+        }
+
+        String firstName = null;
+        String lastName = null;
+        if (cleanName != null) {
+            String[] parts = cleanName.split("\\s+", 2);
+            firstName = parts[0].length() > 80 ? parts[0].substring(0, 80) : parts[0];
+            lastName = parts.length > 1 ? (parts[1].length() > 80 ? parts[1].substring(0, 80) : parts[1]) : null;
+        }
+
+        int updated = jdbc.update("""
+                UPDATE users
+                SET name = COALESCE(?, name),
+                    first_name = COALESCE(?, first_name),
+                    last_name = COALESCE(?, last_name),
+                    gender = COALESCE(?, gender),
+                    date_of_birth = COALESCE(?, date_of_birth),
+                    residential_address = ?,
+                    mobile_number = COALESCE(?, mobile_number),
+                    updated_at = UTC_TIMESTAMP()
+                WHERE user_id = ?
+                """,
+                cleanName,
+                firstName,
+                lastName,
+                normalizedGender,
+                dateOfBirth != null ? java.sql.Date.valueOf(dateOfBirth) : null,
+                cleanAddress,
+                cleanMobile,
+                userId);
+        if (updated == 0) {
+            throw new IllegalArgumentException("User not found.");
+        }
+        return getPersonalDetails(userId);
+    }
+
+    @Transactional
     public void updateEmployee(long userId, String name, String employeeId, long actorId) {
         ensureHr(actorId);
         if (name == null || name.isBlank() || name.length() > 160) throw new IllegalArgumentException("Name is invalid.");
@@ -571,7 +642,7 @@ public class HrManagementService {
                                WHEN (SELECT COUNT(*) FROM manager_access_requests mar WHERE mar.requesting_user_id = u.assigned_manager_user_id AND mar.status = 'APPROVED') = 0 THEN TRUE
                                ELSE FALSE
                            END AS needs_hr_review,
-                           u.first_name, u.last_name, u.job_role, u.age, u.gender, u.resume_file_name
+                           u.first_name, u.last_name, u.job_role, u.age, u.gender, u.resume_file_name, u.mobile_number
                     FROM users u
                     LEFT JOIN users r ON r.user_id = u.reviewed_by_hr_user_id
                     LEFT JOIN users m ON m.user_id = u.assigned_manager_user_id
@@ -600,7 +671,8 @@ public class HrManagementService {
                             rs.getString(17),
                             rs.getObject(18) != null ? rs.getInt(18) : null,
                             rs.getString(19),
-                            rs.getString(20)
+                            rs.getString(20),
+                            rs.getString(21)
                     ));
         } catch (BadSqlGrammarException ex) {
             if (isMissingColumnError(ex, "first_name")
@@ -608,7 +680,8 @@ public class HrManagementService {
                     || isMissingColumnError(ex, "job_role")
                     || isMissingColumnError(ex, "age")
                     || isMissingColumnError(ex, "gender")
-                    || isMissingColumnError(ex, "resume_file_name")) {
+                    || isMissingColumnError(ex, "resume_file_name")
+                    || isMissingColumnError(ex, "mobile_number")) {
                 try {
                     return fallbackRegistrationsWithAssignedManager();
                 } catch (BadSqlGrammarException ex2) {
@@ -1183,7 +1256,7 @@ public class HrManagementService {
                     SELECT r.request_id, r.status, r.submitted_at, r.reviewed_at, r.review_reason,
                            u.user_id, u.name, u.email, u.employee_id,
                            hr.user_id, hr.name,
-                           u.job_role, u.age, u.gender, u.resume_file_name
+                           u.job_role, u.age, u.gender, u.resume_file_name, u.mobile_number
                     FROM manager_access_requests r
                     LEFT JOIN users u ON u.user_id = r.requesting_user_id
                     LEFT JOIN users hr ON hr.user_id = r.reviewed_by_hr_user_id
@@ -1255,29 +1328,53 @@ public class HrManagementService {
 
     public record UserView(
             long id, String name, String email, String role, String status, String employeeId,
-            String firstName, String lastName, String jobRole, Integer age, String gender, String resumeFileName) {
+            String firstName, String lastName, String jobRole, Integer age, String gender, String resumeFileName,
+            String mobileNumber) {
+        public UserView(long id, String name, String email, String role, String status, String employeeId,
+                String firstName, String lastName, String jobRole, Integer age, String gender, String resumeFileName) {
+            this(id, name, email, role, status, employeeId, firstName, lastName, jobRole, age, gender, resumeFileName, null);
+        }
+
         public UserView(long id, String name, String email, String role, String status, String employeeId) {
-            this(id, name, email, role, status, employeeId, null, null, null, null, null, null);
+            this(id, name, email, role, status, employeeId, null, null, null, null, null, null, null);
         }
     }
     public record ManagerSummaryView(
             long id, String name, String email, String role, String status, String employeeId,
             int assignedCount, List<String> permissions,
-            String firstName, String lastName, String jobRole, Integer age, String gender, String resumeFileName) {
+            String firstName, String lastName, String jobRole, Integer age, String gender, String resumeFileName,
+            String mobileNumber) {
+        public ManagerSummaryView(long id, String name, String email, String role, String status, String employeeId,
+                int assignedCount, List<String> permissions,
+                String firstName, String lastName, String jobRole, Integer age, String gender, String resumeFileName) {
+            this(id, name, email, role, status, employeeId, assignedCount, permissions, firstName, lastName, jobRole, age, gender, resumeFileName, null);
+        }
+
         public ManagerSummaryView(long id, String name, String email, String role, String status, String employeeId,
                 int assignedCount, List<String> permissions) {
-            this(id, name, email, role, status, employeeId, assignedCount, permissions, null, null, null, null, null, null);
+            this(id, name, email, role, status, employeeId, assignedCount, permissions, null, null, null, null, null, null, null);
         }
     }
     public record RegistrationView(
             long id, String name, String email, String role, String status, Instant createdAt, Instant emailVerifiedAt,
             Long reviewedByHrUserId, String reviewerName, Instant reviewedAt, String reviewReason,
             Long assignedManagerUserId, String assignedManagerName, boolean needsHrReview,
-            String firstName, String lastName, String jobRole, Integer age, String gender, String resumeFileName) {
+            String firstName, String lastName, String jobRole, Integer age, String gender, String resumeFileName,
+            String mobileNumber) {
+        public RegistrationView(long id, String name, String email, String role, String status, Instant createdAt, Instant emailVerifiedAt,
+                Long reviewedByHrUserId, String reviewerName, Instant reviewedAt, String reviewReason,
+                Long assignedManagerUserId, String assignedManagerName, boolean needsHrReview,
+                String firstName, String lastName, String jobRole, Integer age, String gender, String resumeFileName) {
+            this(id, name, email, role, status, createdAt, emailVerifiedAt, reviewedByHrUserId, reviewerName, reviewedAt,
+                    reviewReason, assignedManagerUserId, assignedManagerName, needsHrReview, firstName, lastName,
+                    jobRole, age, gender, resumeFileName, null);
+        }
+
         public RegistrationView(long id, String name, String email, String role, String status, Instant createdAt, Instant emailVerifiedAt,
                 Long reviewedByHrUserId, String reviewerName, Instant reviewedAt, String reviewReason,
                 Long assignedManagerUserId, String assignedManagerName, boolean needsHrReview) {
-            this(id, name, email, role, status, createdAt, emailVerifiedAt, reviewedByHrUserId, reviewerName, reviewedAt, reviewReason, assignedManagerUserId, assignedManagerName, needsHrReview, null, null, null, null, null, null);
+            this(id, name, email, role, status, createdAt, emailVerifiedAt, reviewedByHrUserId, reviewerName, reviewedAt,
+                    reviewReason, assignedManagerUserId, assignedManagerName, needsHrReview, null, null, null, null, null, null, null);
         }
     }
     public record PersonalDetailsView(
