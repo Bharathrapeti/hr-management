@@ -2861,7 +2861,20 @@ function EmployeeProfile({ role, employees, setEmployees, currentUser, onResumeU
   // Sync profile data on load or when userIdentifier / details change
   useEffect(() => {
     if (userIdentifier) {
-      const p = loadUserProfile(userIdentifier);
+      let p = loadUserProfile(userIdentifier);
+      if (p.userId && currentUser?.id && p.userId !== currentUser.id) {
+        clearLocalUserData({
+          email: userIdentifier,
+          employeeId: currentUser.employeeId,
+          userId: p.userId,
+          name: currentUser.name,
+        });
+        p = loadUserProfile(userIdentifier);
+      }
+      if (currentUser?.id && p.userId !== currentUser.id) {
+        p = { ...p, userId: currentUser.id };
+        saveUserProfile(userIdentifier, p);
+      }
       setProfileData(p);
       const baseFullName = details?.name || details?.fullName || currentUser?.name || p.fullName || fallbackName;
       setFormFullName(baseFullName);
