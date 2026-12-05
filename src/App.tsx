@@ -26,6 +26,7 @@ import {
   type BackendManagerPayload,
   type ManagerDirectorySummary,
   SEED_DEMO_EMAILS,
+  calculateAttendanceCheckout,
   mapBackendUsersToEmployees,
   mapBackendManagersToSummaries,
   authBaseUrl,
@@ -35,11 +36,11 @@ import {
 } from '@/lib/auth-client';
 
 type Status = DirectoryStatus;
-type AttendanceStatus = 'Present' | 'Late' | 'Absent' | 'On leave';
+type AttendanceStatus = 'Present' | 'Half day' | 'Late' | 'Absent' | 'On leave';
 type LeaveStatus = 'Pending' | 'Approved' | 'Rejected';
 type User = { id: string; name: string; email: string; role: Role; status: Status };
 type Employee = DirectoryEmployee;
-type Attendance = { employeeId: string; workDate: string; checkIn: string; checkOut: string; status: AttendanceStatus; workingHours: string };
+type Attendance = { employeeId: string; workDate: string; checkIn: string; checkOut: string; status: AttendanceStatus; workingHours: string; checkInAt?: number };
 
 type LeaveAttachment = {
   id: string;
@@ -974,7 +975,7 @@ function Badge({ children, tone = 'neutral' }: { children: ReactNode; tone?: 'ne
 function statusTone(status: string): 'neutral' | 'success' | 'warning' | 'danger' | 'info' {
   const s = status.toLowerCase();
   if (s === 'approved' || s === 'present' || s === 'active') return 'success';
-  if (s === 'pending' || s === 'pending_approval' || s === 'late') return 'warning';
+  if (s === 'pending' || s === 'pending_approval' || s === 'late' || s === 'half day') return 'warning';
   if (s === 'rejected' || s === 'absent' || s === 'inactive') return 'danger';
   return 'neutral';
 }
@@ -2079,17 +2080,20 @@ function EmployeeResumeCard({
 function EmployeeDashboard({
   employees,
   attendance,
+  setAttendance,
   leaves,
   currentUser,
   onResumeUpdated,
 }: {
   employees: Employee[];
   attendance: Attendance[];
+  setAttendance?: (value: Attendance[] | ((prev: Attendance[]) => Attendance[])) => void;
   leaves: LeaveRequest[];
   currentUser?: AuthUser | null;
   onResumeUpdated?: (fileName: string) => void;
 }) {
   const [details, setDetails] = useState<PersonalDetails | null>(null);
+  const [notice, setNotice] = useState('');
   useEffect(() => {
     if (!currentUser?.id) return;
     authRequest<PersonalDetails>('/api/employee/personal-details')
@@ -2125,7 +2129,38 @@ function EmployeeDashboard({
   const effectiveEmpId = details?.employeeId || currentUser?.employeeId || employee.id;
 
   const todayRecord = attendance.find((item) => item.employeeId === employee.id && item.workDate === today);
-  const recentLeaves = leaves.filter((item) => item.employeeId === employee.id).slice(0, 3);
+  const checkIn = () => {
+    if (!employee.id || todayRecord?.checkIn || !setAttendance) return;
+    const nowMs = Date.now();
+    setAttendance((prev) => [
+      {
+        employeeId: employee.id,
+        workDate: today,
+        checkIn: new Date(nowMs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false }),
+        checkOut: '',
+        status: 'Present',
+        workingHours: '—',
+        checkInAt: nowMs,
+      },
+      ...prev,
+    ]);
+    setNotice('Check-in saved locally.');
+  };
+  const checkOut = () => {
+    if (!employee.id || !todayRecord?.checkIn || todayRecord.checkOut || !setAttendance) return;
+    const nowMs = Date.now();
+    const time = new Date(nowMs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
+    setAttendance((prev) =>
+      prev.map((item) => {
+        if (item.employeeId === employee.id && item.workDate === today) {
+          const { workingHours, status } = calculateAttendanceCheckout(item.checkIn, item.workDate, item.checkInAt, nowMs);
+          return { ...item, checkOut: time, workingHours, status };
+        }
+        return item;
+      })
+    );
+    setNotice('Check-out saved locally.');
+  };
   const approvedLeaves = leaves.filter((item) => item.employeeId === employee.id && item.status === 'Approved');
   const approvedDays = approvedLeaves.reduce((acc, leave) => {
     try {
@@ -2186,37 +2221,43 @@ function EmployeeDashboard({
         </div>
       </div>
       <div className="mt-8 grid gap-6 lg:grid-cols-[1.35fr_.85fr]">
-        <div className="rounded-2xl border border-card-border bg-card p-5 shadow-sm">
-          <div className="mb-5 flex items-center justify-between">
+        <div className="rounded-2xl border border-card-border bg-card p-6 shadow-sm self-start">
+          <div className="flex items-center justify-between">
             <div>
-              <h2 className="font-bold">Recent leave</h2>
-              <p className="mt-1 text-xs text-muted-foreground">Your latest requests and decisions</p>
+              <p className="text-sm font-medium text-muted-foreground">Today</p>
+              <h2 className="mt-1 text-2xl font-bold">{todayRecord?.checkIn ? 'Workday in progress' : 'Ready to begin?'}</h2>
             </div>
-            <Link href="/employee/leave" data-testid="link-view-all-leave" className="text-xs font-semibold text-primary hover:underline">
-              View all
-            </Link>
+            <div className="grid h-11 w-11 place-items-center rounded-xl bg-primary/10 text-primary">
+              <Clock3 size={22} />
+            </div>
           </div>
-          {recentLeaves.length ? (
-            <div className="divide-y divide-border">
-              {recentLeaves.map((leave) => (
-                <div key={leave.id} data-testid={`row-recent-leave-${leave.id}`} className="flex items-center justify-between gap-3 py-3.5">
-                  <div className="flex items-center gap-3">
-                    <div className="grid h-9 w-9 place-items-center rounded-lg bg-muted text-muted-foreground">
-                      <FileText size={16} />
-                    </div>
-                    <div>
-                      <p className="text-sm font-semibold">{leave.leaveType}</p>
-                      <p className="mt-0.5 text-xs text-muted-foreground">
-                        {formatDate(leave.fromDate)} {leave.fromDate !== leave.toDate && `— ${formatDate(leave.toDate)}`}
-                      </p>
-                    </div>
-                  </div>
-                  <Badge tone={statusTone(leave.status)}>{leave.status}</Badge>
-                </div>
-              ))}
+          <div className="my-7 grid grid-cols-2 gap-3">
+            <div className="rounded-xl bg-muted/70 p-4">
+              <p className="text-xs text-muted-foreground">Check in</p>
+              <p className="mono mt-2 text-lg font-bold">{todayRecord?.checkIn || '—'}</p>
             </div>
-          ) : (
-            <EmptyState title="No leave requests yet" detail="Your submitted requests will appear here." />
+            <div className="rounded-xl bg-muted/70 p-4">
+              <p className="text-xs text-muted-foreground">Check out</p>
+              <p className="mono mt-2 text-lg font-bold">{todayRecord?.checkOut || '—'}</p>
+            </div>
+          </div>
+          <div className="flex gap-2">
+            <Button testId="button-check-in" onClick={checkIn} disabled={!employee.id || Boolean(todayRecord?.checkIn)}>
+              <Check size={16} /> Check in
+            </Button>
+            <Button
+              testId="button-check-out"
+              variant="secondary"
+              onClick={checkOut}
+              disabled={!employee.id || !todayRecord?.checkIn || Boolean(todayRecord?.checkOut)}
+            >
+              Check out
+            </Button>
+          </div>
+          {notice && (
+            <p className="mt-4 flex items-center gap-2 text-xs font-semibold text-emerald-700">
+              <CheckCircle2 size={15} /> {notice}
+            </p>
           )}
         </div>
         <div className="space-y-6">
@@ -2282,46 +2323,20 @@ function EmptyState({ title, detail }: { title: string; detail: string }) { retu
 
 function EmployeeAttendance({
   attendance,
-  setAttendance,
+  leaves = [],
   currentUser,
   employees,
 }: {
   attendance: Attendance[];
-  setAttendance: (value: Attendance[] | ((prev: Attendance[]) => Attendance[])) => void;
+  setAttendance?: (value: Attendance[] | ((prev: Attendance[]) => Attendance[])) => void;
+  leaves?: LeaveRequest[];
   currentUser?: AuthUser | null;
   employees: Employee[];
 }) {
+  const [activeTab, setActiveTab] = useState<'history' | 'leaves'>('history');
   const currentEmployee = getActiveEmployee(currentUser, employees);
   const me = currentEmployee?.id || '';
-  const todayRecord = attendance.find((item) => item.employeeId === me && item.workDate === today);
-  const [notice, setNotice] = useState('');
-  const checkIn = () => {
-    if (!me || todayRecord?.checkIn) return;
-    setAttendance((prev) => [
-      {
-        employeeId: me,
-        workDate: today,
-        checkIn: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false }),
-        checkOut: '',
-        status: 'Present',
-        workingHours: '—',
-      },
-      ...prev,
-    ]);
-    setNotice('Check-in saved locally.');
-  };
-  const checkOut = () => {
-    if (!me || !todayRecord?.checkIn || todayRecord.checkOut) return;
-    const time = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
-    setAttendance((prev) =>
-      prev.map((item) =>
-        item.employeeId === me && item.workDate === today
-          ? { ...item, checkOut: time, workingHours: '8h 00m' }
-          : item
-      )
-    );
-    setNotice('Check-out saved locally.');
-  };
+  const recentLeaves = me ? leaves.filter((item) => item.employeeId === me).slice(0, 3) : [];
   const myHistory = me ? attendance.filter((item) => item.employeeId === me).slice(0, 8) : [];
   return (
     <div className="page-enter">
@@ -2335,46 +2350,35 @@ function EmployeeAttendance({
           </Badge>
         }
       />
-      <div className="grid gap-5 lg:grid-cols-[.8fr_1.2fr]">
-        <div className="rounded-2xl border border-card-border bg-card p-6 shadow-sm">
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="text-sm font-medium text-muted-foreground">Today</p>
-              <h2 className="mt-1 text-2xl font-bold">{todayRecord?.checkIn ? 'Workday in progress' : 'Ready to begin?'}</h2>
-            </div>
-            <div className="grid h-11 w-11 place-items-center rounded-xl bg-primary/10 text-primary">
-              <Clock3 size={22} />
-            </div>
-          </div>
-          <div className="my-7 grid grid-cols-2 gap-3">
-            <div className="rounded-xl bg-muted/70 p-4">
-              <p className="text-xs text-muted-foreground">Check in</p>
-              <p className="mono mt-2 text-lg font-bold">{todayRecord?.checkIn || '—'}</p>
-            </div>
-            <div className="rounded-xl bg-muted/70 p-4">
-              <p className="text-xs text-muted-foreground">Check out</p>
-              <p className="mono mt-2 text-lg font-bold">{todayRecord?.checkOut || '—'}</p>
-            </div>
-          </div>
-          <div className="flex gap-2">
-            <Button testId="button-check-in" onClick={checkIn} disabled={!me || Boolean(todayRecord?.checkIn)}>
-              <Check size={16} /> Check in
-            </Button>
-            <Button
-              testId="button-check-out"
-              variant="secondary"
-              onClick={checkOut}
-              disabled={!me || !todayRecord?.checkIn || Boolean(todayRecord?.checkOut)}
-            >
-              Check out
-            </Button>
-          </div>
-          {notice && (
-            <p className="mt-4 flex items-center gap-2 text-xs font-semibold text-emerald-700">
-              <CheckCircle2 size={15} /> {notice}
-            </p>
+      <div className="mb-5 flex gap-2 border-b border-border pb-3">
+        <button
+          type="button"
+          data-testid="tab-attendance-history"
+          onClick={() => setActiveTab('history')}
+          className={cx(
+            'rounded-xl px-4 py-2 text-sm font-semibold transition-colors cursor-pointer',
+            activeTab === 'history'
+              ? 'bg-primary text-primary-foreground shadow-sm'
+              : 'bg-muted/60 text-muted-foreground hover:text-foreground hover:bg-muted'
           )}
-        </div>
+        >
+          Attendance history
+        </button>
+        <button
+          type="button"
+          data-testid="tab-recent-leaves"
+          onClick={() => setActiveTab('leaves')}
+          className={cx(
+            'rounded-xl px-4 py-2 text-sm font-semibold transition-colors cursor-pointer',
+            activeTab === 'leaves'
+              ? 'bg-primary text-primary-foreground shadow-sm'
+              : 'bg-muted/60 text-muted-foreground hover:text-foreground hover:bg-muted'
+          )}
+        >
+          Recent leaves
+        </button>
+      </div>
+      {activeTab === 'history' ? (
         <div className="rounded-2xl border border-card-border bg-card p-6 shadow-sm">
           <div className="mb-5 flex items-center justify-between">
             <div>
@@ -2420,7 +2424,41 @@ function EmployeeAttendance({
             </table>
           </div>
         </div>
-      </div>
+      ) : (
+        <div className="rounded-2xl border border-card-border bg-card p-5 shadow-sm">
+          <div className="mb-5 flex items-center justify-between">
+            <div>
+              <h2 className="font-bold">Recent leave</h2>
+              <p className="mt-1 text-xs text-muted-foreground">Your latest requests and decisions</p>
+            </div>
+            <Link href="/employee/leave" data-testid="link-view-all-leave" className="text-xs font-semibold text-primary hover:underline">
+              View all
+            </Link>
+          </div>
+          {recentLeaves.length ? (
+            <div className="divide-y divide-border">
+              {recentLeaves.map((leave) => (
+                <div key={leave.id} data-testid={`row-recent-leave-${leave.id}`} className="flex items-center justify-between gap-3 py-3.5">
+                  <div className="flex items-center gap-3">
+                    <div className="grid h-9 w-9 place-items-center rounded-lg bg-muted text-muted-foreground">
+                      <FileText size={16} />
+                    </div>
+                    <div>
+                      <p className="text-sm font-semibold">{leave.leaveType}</p>
+                      <p className="mt-0.5 text-xs text-muted-foreground">
+                        {formatDate(leave.fromDate)} {leave.fromDate !== leave.toDate && `— ${formatDate(leave.toDate)}`}
+                      </p>
+                    </div>
+                  </div>
+                  <Badge tone={statusTone(leave.status)}>{leave.status}</Badge>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <EmptyState title="No leave requests yet" detail="Your submitted requests will appear here." />
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -7782,7 +7820,7 @@ function AppContent() {
     setCurrentUser((prev) => (prev ? { ...prev, ...patch } : prev));
   };
 
-  return <Switch><Route path="/"><BackendSignIn setRole={setRole} onSignIn={signIn} /></Route><Route path="/employee/dashboard">{page(<EmployeeDashboard employees={employees} attendance={attendance} leaves={leaves} currentUser={currentUser} onResumeUpdated={handleCurrentUserResumeUpdated} />)}</Route><Route path="/employee/attendance">{page(<EmployeeAttendance attendance={attendance} setAttendance={setAttendance} currentUser={currentUser} employees={employees} />)}</Route><Route path="/employee/leave">{page(<EmployeeLeave leaves={leaves} setLeaves={setLeaves} currentUser={currentUser} employees={employees} />)}</Route><Route path="/employee/profile">{page(<EmployeeProfile role={role} employees={employees} setEmployees={setEmployees} currentUser={currentUser} onResumeUpdated={handleCurrentUserResumeUpdated} onProfileUpdated={handleCurrentUserProfileUpdated} />)}</Route><Route path="/manager/dashboard">{page(<ManagerDashboard leaves={leaves} setLeaves={setLeaves} currentUser={currentUser} onResumeUpdated={handleCurrentUserResumeUpdated} />)}</Route><Route path="/manager/leave-review">{page(<ManagerLeaveReview leaves={leaves} setLeaves={setLeaves} />)}</Route><Route path="/hr/dashboard">{hrPage(<HRDashboard employees={employees} attendance={attendance} leaves={leaves} />)}</Route><Route path="/hr/registrations">{hrPage(<HRRegistrationsPage setEmployees={setEmployees} />)}</Route><Route path="/hr/employees">{hrPage(<HREmployees employees={employees} setEmployees={setEmployees} />)}</Route><Route path="/hr/managers">{hrPage(<HRManagers employees={employees} setEmployees={setEmployees} />)}</Route><Route path="/hr/access">{hrPage(<HRAccessPage />)}</Route><Route path="/hr/leave-requests">{hrPage(<HRLeaveRequests leaves={leaves} setLeaves={setLeaves} />)}</Route><Route path="/hr/attendance">{hrPage(<HRAttendance attendance={attendance} employees={employees} />)}</Route><Route path="/hr/reports">{hrPage(<HRReports attendance={attendance} leaves={leaves} />)}</Route><Route path="/settings">{page(<SettingsPage role={role} currentUser={currentUser} setEmployees={setEmployees} />)}</Route><Route><BackendSignIn setRole={setRole} onSignIn={signIn} /></Route></Switch>;
+  return <Switch><Route path="/"><BackendSignIn setRole={setRole} onSignIn={signIn} /></Route><Route path="/employee/dashboard">{page(<EmployeeDashboard employees={employees} attendance={attendance} setAttendance={setAttendance} leaves={leaves} currentUser={currentUser} onResumeUpdated={handleCurrentUserResumeUpdated} />)}</Route><Route path="/employee/attendance">{page(<EmployeeAttendance attendance={attendance} setAttendance={setAttendance} leaves={leaves} currentUser={currentUser} employees={employees} />)}</Route><Route path="/employee/leave">{page(<EmployeeLeave leaves={leaves} setLeaves={setLeaves} currentUser={currentUser} employees={employees} />)}</Route><Route path="/employee/profile">{page(<EmployeeProfile role={role} employees={employees} setEmployees={setEmployees} currentUser={currentUser} onResumeUpdated={handleCurrentUserResumeUpdated} onProfileUpdated={handleCurrentUserProfileUpdated} />)}</Route><Route path="/manager/dashboard">{page(<ManagerDashboard leaves={leaves} setLeaves={setLeaves} currentUser={currentUser} onResumeUpdated={handleCurrentUserResumeUpdated} />)}</Route><Route path="/manager/leave-review">{page(<ManagerLeaveReview leaves={leaves} setLeaves={setLeaves} />)}</Route><Route path="/hr/dashboard">{hrPage(<HRDashboard employees={employees} attendance={attendance} leaves={leaves} />)}</Route><Route path="/hr/registrations">{hrPage(<HRRegistrationsPage setEmployees={setEmployees} />)}</Route><Route path="/hr/employees">{hrPage(<HREmployees employees={employees} setEmployees={setEmployees} />)}</Route><Route path="/hr/managers">{hrPage(<HRManagers employees={employees} setEmployees={setEmployees} />)}</Route><Route path="/hr/access">{hrPage(<HRAccessPage />)}</Route><Route path="/hr/leave-requests">{hrPage(<HRLeaveRequests leaves={leaves} setLeaves={setLeaves} />)}</Route><Route path="/hr/attendance">{hrPage(<HRAttendance attendance={attendance} employees={employees} />)}</Route><Route path="/hr/reports">{hrPage(<HRReports attendance={attendance} leaves={leaves} />)}</Route><Route path="/settings">{page(<SettingsPage role={role} currentUser={currentUser} setEmployees={setEmployees} />)}</Route><Route><BackendSignIn setRole={setRole} onSignIn={signIn} /></Route></Switch>;
 }
 function Router() { return <ErrorBoundary resetKey={window.location.pathname}><AppContent /></ErrorBoundary>; }
 function App() { return <QueryClientProvider client={queryClient}><TooltipProvider><WouterRouter base={import.meta.env.BASE_URL.replace(/\/$/, '')}><Router /></WouterRouter><Toaster /></TooltipProvider></QueryClientProvider>; }

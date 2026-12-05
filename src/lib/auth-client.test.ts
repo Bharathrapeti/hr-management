@@ -6,6 +6,7 @@ import {
   getInMemoryCsrfToken,
   setInMemoryCsrfToken,
   resetCsrfState,
+  calculateAttendanceCheckout,
   mapBackendUsersToEmployees,
   mapBackendManagersToSummaries,
 } from './auth-client.ts';
@@ -1027,5 +1028,29 @@ test('CSRF lifecycle and synchronization regression tests', async (t) => {
     assert.equal(updated.mobileNumber, '+91 9876543210');
     assert.equal(updated.residentialAddress, '123 Main St');
     assert.equal(sentBody?.mobileNumber, '+91 9876543210');
+  });
+
+  await t.test('Attendance checkout computes actual worked duration and Present / Half day / Absent rules', async () => {
+    const t0 = new Date('2026-12-05T09:00:00').getTime();
+
+    const secondsOnly = calculateAttendanceCheckout('09:00', '2026-12-05', t0, t0 + 18 * 1000);
+    assert.equal(secondsOnly.workingHours, '18s');
+    assert.equal(secondsOnly.status, 'Absent');
+
+    const underThreeHours = calculateAttendanceCheckout('09:00', '2026-12-05', t0, t0 + (2 * 3600 + 59 * 60) * 1000);
+    assert.equal(underThreeHours.workingHours, '2h 59m');
+    assert.equal(underThreeHours.status, 'Absent');
+
+    const exactThreeHours = calculateAttendanceCheckout('09:00', '2026-12-05', t0, t0 + 3 * 3600 * 1000);
+    assert.equal(exactThreeHours.workingHours, '3h 00m');
+    assert.equal(exactThreeHours.status, 'Half day');
+
+    const fiveHours = calculateAttendanceCheckout('09:00', '2026-12-05', t0, t0 + (5 * 3600 + 45 * 60) * 1000);
+    assert.equal(fiveHours.workingHours, '5h 45m');
+    assert.equal(fiveHours.status, 'Half day');
+
+    const exactSixHours = calculateAttendanceCheckout('09:00', '2026-12-05', t0, t0 + 6 * 3600 * 1000);
+    assert.equal(exactSixHours.workingHours, '6h 00m');
+    assert.equal(exactSixHours.status, 'Present');
   });
 });

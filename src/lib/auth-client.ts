@@ -254,6 +254,45 @@ export function mapBackendUsersToEmployees(
     });
 }
 
+export function calculateAttendanceCheckout(
+  checkInTime: string,
+  workDate: string,
+  checkInAt?: number,
+  nowMs: number = Date.now()
+): { workingHours: string; status: 'Present' | 'Half day' | 'Absent' } {
+  let startMs = typeof checkInAt === 'number' && !Number.isNaN(checkInAt) ? checkInAt : NaN;
+  if (Number.isNaN(startMs) && checkInTime && workDate) {
+    const parsed = new Date(`${workDate}T${checkInTime}:00`).getTime();
+    if (!Number.isNaN(parsed)) {
+      startMs = parsed;
+    }
+  }
+  const elapsedSeconds = Number.isNaN(startMs) ? 0 : Math.max(0, Math.floor((nowMs - startMs) / 1000));
+  const hours = Math.floor(elapsedSeconds / 3600);
+  const minutes = Math.floor((elapsedSeconds % 3600) / 60);
+  const seconds = elapsedSeconds % 60;
+
+  let workingHours: string;
+  if (hours > 0) {
+    workingHours = `${hours}h ${String(minutes).padStart(2, '0')}m`;
+  } else if (minutes > 0) {
+    workingHours = `${minutes}m ${String(seconds).padStart(2, '0')}s`;
+  } else {
+    workingHours = `${seconds}s`;
+  }
+
+  let status: 'Present' | 'Half day' | 'Absent';
+  if (elapsedSeconds >= 6 * 3600) {
+    status = 'Present';
+  } else if (elapsedSeconds >= 3 * 3600) {
+    status = 'Half day';
+  } else {
+    status = 'Absent';
+  }
+
+  return { workingHours, status };
+}
+
 export function mapBackendManagersToSummaries(
   data: BackendManagerPayload[],
   prev: ManagerDirectorySummary[]
