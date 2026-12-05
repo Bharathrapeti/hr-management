@@ -5776,7 +5776,6 @@ function SettingsPage({
   const [deleteModalOpen, setDeleteModalOpen] = useState(false);
   const [deleteError, setDeleteError] = useState('');
   useEffect(() => { document.documentElement.classList.toggle('dark', theme === 'dark'); localStorage.setItem('meridian-theme', theme); }, [theme]);
-  const reset = () => { ['meridian-role', 'meridian-authenticated', 'meridian-employees', 'meridian-managers', 'meridian-attendance', 'meridian-leaves', 'meridian-theme'].forEach((key) => localStorage.removeItem(key)); window.location.reload(); };
 
   const handleConfirmDelete = async (confirmationWord: string) => {
     setDeleteError('');
@@ -5845,12 +5844,6 @@ function SettingsPage({
             </Button>
           </div>
         )}
-
-        <div className="rounded-2xl border border-rose-200 bg-rose-50/60 p-6">
-          <h2 className="font-bold text-rose-900">Reset local demo</h2>
-          <p className="mt-1 text-sm leading-6 text-rose-800/70">Restore seeded employees, attendance, leave records, and light theme. This cannot be undone.</p>
-          <Button testId="button-reset-demo" variant="danger" className="mt-4" onClick={reset}>Reset demo data</Button>
-        </div>
       </div>
 
       <DeleteConfirmationModal
