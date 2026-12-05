@@ -3,11 +3,13 @@ package com.example.employeehr.auth.controller;
 import com.example.employeehr.auth.model.AuthUser;
 import com.example.employeehr.auth.service.AuthService;
 import com.example.employeehr.hr.service.HrManagementService;
+import com.example.employeehr.manager.service.ManagerAccessService;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 import jakarta.servlet.http.HttpServletRequest;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.web.csrf.CsrfToken;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -21,9 +23,16 @@ import org.springframework.security.core.Authentication;
 @RequestMapping("/api/auth")
 public class AuthController {
     private final AuthService authService;
+    private ManagerAccessService managerAccessService;
+
+    @Autowired
+    public AuthController(AuthService authService, @Autowired(required = false) ManagerAccessService managerAccessService) {
+        this.authService = authService;
+        this.managerAccessService = managerAccessService;
+    }
 
     public AuthController(AuthService authService) {
-        this.authService = authService;
+        this(authService, null);
     }
 
     @PostMapping("/signup")
@@ -120,7 +129,11 @@ public class AuthController {
         }
         boolean isHr = "HR_ADMIN".equalsIgnoreCase(currentUser.role());
         boolean isSelf = currentUser.id() == id;
-        if (!isHr && !isSelf) {
+        boolean isAssignedManager = managerAccessService != null
+                && managerAccessService.isApprovedManager(currentUser.id())
+                && (managerAccessService.isAssigned(currentUser.id(), id)
+                || managerAccessService.isAssignedRegistration(currentUser.id(), id));
+        if (!isHr && !isSelf && !isAssignedManager) {
             return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
         }
         var fileData = authService.getUserResume(id);
@@ -138,7 +151,11 @@ public class AuthController {
         }
         boolean isHr = "HR_ADMIN".equalsIgnoreCase(currentUser.role());
         boolean isSelf = currentUser.id() == id;
-        if (!isHr && !isSelf) {
+        boolean isAssignedManager = managerAccessService != null
+                && managerAccessService.isApprovedManager(currentUser.id())
+                && (managerAccessService.isAssigned(currentUser.id(), id)
+                || managerAccessService.isAssignedRegistration(currentUser.id(), id));
+        if (!isHr && !isSelf && !isAssignedManager) {
             return ResponseEntity.status(HttpStatus.FORBIDDEN).build();
         }
         var info = authService.getUserResumeInfo(id);

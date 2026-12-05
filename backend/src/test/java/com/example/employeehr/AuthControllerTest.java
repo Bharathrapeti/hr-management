@@ -85,4 +85,25 @@ class AuthControllerTest {
         assertThat(result.getToken()).isEqualTo("test-token-value");
         assertThat(result.getHeaderName()).isEqualTo("X-XSRF-TOKEN");
     }
+
+    @Test
+    void assignedManagerCanViewAssignedEmployeeResumeWhileUnassignedManagerIsForbidden() {
+        var managerAccessService = org.mockito.Mockito.mock(com.example.employeehr.manager.service.ManagerAccessService.class);
+        AuthController mgrController = new AuthController(authService, managerAccessService);
+        AuthUser manager = new AuthUser(99L, "Jordan Reed", "jordan@example.com", "EMPLOYEE", "ACTIVE");
+        var auth = new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(manager, null);
+
+        when(managerAccessService.isApprovedManager(99L)).thenReturn(true);
+        when(managerAccessService.isAssigned(99L, 42L)).thenReturn(true);
+        when(authService.getUserResume(42L)).thenReturn(new AuthService.UserResume(
+                "cv.pdf", "application/pdf", new byte[]{1, 2, 3}));
+
+        ResponseEntity<byte[]> allowed = mgrController.getResume(42L, false, auth);
+        assertThat(allowed.getStatusCode().value()).isEqualTo(200);
+
+        when(managerAccessService.isAssigned(99L, 77L)).thenReturn(false);
+        when(managerAccessService.isAssignedRegistration(99L, 77L)).thenReturn(false);
+        ResponseEntity<byte[]> forbidden = mgrController.getResume(77L, false, auth);
+        assertThat(forbidden.getStatusCode().value()).isEqualTo(403);
+    }
 }

@@ -80,14 +80,79 @@ public class SchemaAutoMigrationRunner implements ApplicationRunner {
         }
     }
 
+    public synchronized boolean ensureUserSchemaReady() {
+        try {
+            var dataSource = jdbc.getDataSource();
+            if (dataSource == null) {
+                return false;
+            }
+            try (var connection = dataSource.getConnection()) {
+                var metaData = connection.getMetaData();
+                String catalog = resolveCatalog(connection);
+                if (!hasTable(metaData, catalog, "users")) {
+                    return false;
+                }
+                ensureUserColumns(metaData, catalog);
+                ensureResumeDataLongText();
+                return true;
+            }
+        } catch (Exception ex) {
+            log.error("Failed to verify or migrate users schema: {}", ex.getMessage());
+            return false;
+        }
+    }
+
+    private String resolveCatalog(java.sql.Connection connection) {
+        try {
+            String catalog = connection.getCatalog();
+            if (catalog != null && !catalog.isBlank()) {
+                return catalog;
+            }
+        } catch (Exception ignored) {}
+        try {
+            return jdbc.queryForObject("SELECT DATABASE()", String.class);
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    private void ensureResumeDataLongText() {
+        try {
+            var types = jdbc.queryForList(
+                    "SELECT LOWER(DATA_TYPE) FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = DATABASE() AND LOWER(TABLE_NAME) = 'users' AND LOWER(COLUMN_NAME) = 'resume_data'",
+                    String.class);
+            if (!types.isEmpty() && !"longtext".equalsIgnoreCase(types.getFirst())) {
+                jdbc.execute("ALTER TABLE users MODIFY resume_data LONGTEXT NULL");
+            }
+        } catch (Exception ignored) {}
+    }
+
     private void ensureUserColumns(DatabaseMetaData metaData, String catalog) throws Exception {
         Set<String> existingColumns = loadColumns(metaData, catalog, "users");
+        boolean convertedRowFormat = false;
         for (Map.Entry<String, String> entry : REQUIRED_USER_COLUMNS.entrySet()) {
             if (!existingColumns.contains(entry.getKey().toLowerCase())) {
+                String alterSql = "ALTER TABLE users ADD COLUMN " + entry.getKey() + " " + entry.getValue();
                 try {
-                    jdbc.execute("ALTER TABLE users ADD COLUMN " + entry.getKey() + " " + entry.getValue());
+                    jdbc.execute(alterSql);
                 } catch (Exception ex) {
-                    log.warn("Could not add column users.{}: {}", entry.getKey(), ex.getMessage());
+                    String msg = ex.getMessage() != null ? ex.getMessage() : "";
+                    String lowerMsg = msg.toLowerCase();
+                    if (lowerMsg.contains("duplicate column") || lowerMsg.contains("1060")) {
+                        continue;
+                    }
+                    if (!convertedRowFormat && (lowerMsg.contains("row size too large") || lowerMsg.contains("1118"))) {
+                        try {
+                            jdbc.execute("ALTER TABLE users ROW_FORMAT=DYNAMIC");
+                            convertedRowFormat = true;
+                            jdbc.execute(alterSql);
+                            continue;
+                        } catch (Exception retryEx) {
+                            log.error("Failed to convert users row format or add column users.{}: {}", entry.getKey(), retryEx.getMessage());
+                            continue;
+                        }
+                    }
+                    log.error("Could not add column users.{}: {}", entry.getKey(), msg);
                 }
             }
         }
@@ -280,32 +345,37 @@ public class SchemaAutoMigrationRunner implements ApplicationRunner {
     }
 
     private boolean hasTable(DatabaseMetaData metaData, String catalog, String tableName) throws Exception {
-        for (String candidate : new String[] {tableName, tableName.toUpperCase()}) {
+        for (String candidate : new String[] {tableName.toLowerCase(), tableName.toUpperCase()}) {
             try (ResultSet rs = metaData.getTables(catalog, null, candidate, new String[] {"TABLE"})) {
                 if (rs.next()) {
                     return true;
                 }
             }
         }
-        return false;
+        try {
+            Integer count = jdbc.queryForObject(
+                    "SELECT COUNT(*) FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = COALESCE(NULLIF(?, ''), DATABASE()) AND LOWER(TABLE_NAME) = LOWER(?)",
+                    Integer.class, catalog, tableName);
+            return count != null && count > 0;
+        } catch (Exception ignored) {
+            return false;
+        }
     }
 
     private Set<String> loadColumns(DatabaseMetaData metaData, String catalog, String tableName) throws Exception {
         Set<String> columns = new HashSet<>();
-        if (catalog != null && !catalog.isBlank()) {
-            try {
-                var infoCols = jdbc.queryForList(
-                        "SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = ? AND LOWER(TABLE_NAME) = LOWER(?)",
-                        String.class, catalog, tableName);
-                for (String col : infoCols) {
-                    if (col != null) {
-                        columns.add(col.toLowerCase());
-                    }
+        try {
+            var infoCols = jdbc.queryForList(
+                    "SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = COALESCE(NULLIF(?, ''), DATABASE()) AND LOWER(TABLE_NAME) = LOWER(?)",
+                    String.class, catalog, tableName);
+            for (String col : infoCols) {
+                if (col != null) {
+                    columns.add(col.toLowerCase());
                 }
-            } catch (Exception ignored) {
             }
+        } catch (Exception ignored) {
         }
-        for (String candidate : new String[] {tableName, tableName.toUpperCase()}) {
+        for (String candidate : new String[] {tableName.toLowerCase(), tableName.toUpperCase()}) {
             try (ResultSet rs = metaData.getColumns(catalog, null, candidate, null)) {
                 while (rs.next()) {
                     String colName = rs.getString("COLUMN_NAME");

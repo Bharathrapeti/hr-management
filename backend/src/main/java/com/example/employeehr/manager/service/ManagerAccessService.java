@@ -100,20 +100,48 @@ public class ManagerAccessService {
 
     public List<EmployeeView> assignedEmployees(long managerId) {
         requirePermission(managerId, "VIEW_ASSIGNED_EMPLOYEES");
-        return jdbc.query(
-                "SELECT u.user_id, u.name, u.email, u.employee_id, u.status FROM users u " +
-                        "JOIN manager_employee_assignments a ON a.employee_user_id = u.user_id " +
-                        "WHERE a.manager_user_id = ? AND a.revoked_at IS NULL ORDER BY u.name",
-                (rs, row) -> new EmployeeView(rs.getLong(1), rs.getString(2), rs.getString(3),
-                        rs.getString(4), rs.getString(5)), managerId);
+        try {
+            return jdbc.query(
+                    "SELECT u.user_id, u.name, u.email, u.employee_id, u.status, u.first_name, u.last_name, u.job_role, u.age, u.gender, u.resume_file_name, u.mobile_number " +
+                            "FROM users u " +
+                            "JOIN manager_employee_assignments a ON a.employee_user_id = u.user_id " +
+                            "WHERE a.manager_user_id = ? AND a.revoked_at IS NULL ORDER BY u.name",
+                    (rs, row) -> new EmployeeView(
+                            rs.getLong(1), rs.getString(2), rs.getString(3),
+                            rs.getString(4), rs.getString(5), rs.getString(6),
+                            rs.getString(7), rs.getString(8),
+                            rs.getObject(9) != null ? rs.getInt(9) : null,
+                            rs.getString(10), rs.getString(11), rs.getString(12)),
+                    managerId);
+        } catch (org.springframework.jdbc.BadSqlGrammarException ex) {
+            return jdbc.query(
+                    "SELECT u.user_id, u.name, u.email, u.employee_id, u.status FROM users u " +
+                            "JOIN manager_employee_assignments a ON a.employee_user_id = u.user_id " +
+                            "WHERE a.manager_user_id = ? AND a.revoked_at IS NULL ORDER BY u.name",
+                    (rs, row) -> new EmployeeView(rs.getLong(1), rs.getString(2), rs.getString(3),
+                            rs.getString(4), rs.getString(5)), managerId);
+        }
     }
 
     public EmployeeView assignedEmployee(long managerId, long employeeId) {
         requireAssigned(managerId, employeeId, "VIEW_ASSIGNED_EMPLOYEES");
-        var employees = jdbc.query(
-                "SELECT user_id, name, email, employee_id, status FROM users WHERE user_id = ?",
-                (rs, row) -> new EmployeeView(rs.getLong(1), rs.getString(2), rs.getString(3),
-                        rs.getString(4), rs.getString(5)), employeeId);
+        List<EmployeeView> employees;
+        try {
+            employees = jdbc.query(
+                    "SELECT user_id, name, email, employee_id, status, first_name, last_name, job_role, age, gender, resume_file_name, mobile_number FROM users WHERE user_id = ?",
+                    (rs, row) -> new EmployeeView(
+                            rs.getLong(1), rs.getString(2), rs.getString(3),
+                            rs.getString(4), rs.getString(5), rs.getString(6),
+                            rs.getString(7), rs.getString(8),
+                            rs.getObject(9) != null ? rs.getInt(9) : null,
+                            rs.getString(10), rs.getString(11), rs.getString(12)),
+                    employeeId);
+        } catch (org.springframework.jdbc.BadSqlGrammarException ex) {
+            employees = jdbc.query(
+                    "SELECT user_id, name, email, employee_id, status FROM users WHERE user_id = ?",
+                    (rs, row) -> new EmployeeView(rs.getLong(1), rs.getString(2), rs.getString(3),
+                            rs.getString(4), rs.getString(5)), employeeId);
+        }
         if (employees.isEmpty()) throw new IllegalArgumentException("Employee not found.");
         return employees.getFirst();
     }
@@ -127,21 +155,49 @@ public class ManagerAccessService {
                 name.trim(), employeeIdValue == null || employeeIdValue.isBlank() ? null : employeeIdValue.trim(), employeeId);
     }
 
+    public boolean isAssignedRegistration(long managerId, long employeeId) {
+        try {
+            return !jdbc.queryForList(
+                    "SELECT user_id FROM users WHERE user_id = ? AND assigned_manager_user_id = ?",
+                    Long.class, employeeId, managerId).isEmpty();
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
     public List<PendingRegistrationView> pendingRegistrations(long managerId) {
         if (!isApprovedManager(managerId)) {
             throw new org.springframework.security.access.AccessDeniedException("Approved manager access required.");
         }
-        return jdbc.query("""
-                SELECT user_id, name, email, role, status, created_at, email_verified_at
-                FROM users
-                WHERE assigned_manager_user_id = ? AND status = 'PENDING_APPROVAL' AND role = 'EMPLOYEE'
-                ORDER BY created_at ASC
-                """,
-                (rs, row) -> new PendingRegistrationView(
-                        rs.getLong(1), rs.getString(2), rs.getString(3), rs.getString(4), rs.getString(5),
-                        rs.getTimestamp(6) != null ? rs.getTimestamp(6).toInstant() : null,
-                        rs.getTimestamp(7) != null ? rs.getTimestamp(7).toInstant() : null
-                ), managerId);
+        try {
+            return jdbc.query("""
+                    SELECT user_id, name, email, role, status, created_at, email_verified_at,
+                           first_name, last_name, job_role, age, gender, resume_file_name, mobile_number
+                    FROM users
+                    WHERE assigned_manager_user_id = ? AND status = 'PENDING_APPROVAL' AND role = 'EMPLOYEE'
+                    ORDER BY created_at ASC
+                    """,
+                    (rs, row) -> new PendingRegistrationView(
+                            rs.getLong(1), rs.getString(2), rs.getString(3), rs.getString(4), rs.getString(5),
+                            rs.getTimestamp(6) != null ? rs.getTimestamp(6).toInstant() : null,
+                            rs.getTimestamp(7) != null ? rs.getTimestamp(7).toInstant() : null,
+                            rs.getString(8), rs.getString(9), rs.getString(10),
+                            rs.getObject(11) != null ? rs.getInt(11) : null,
+                            rs.getString(12), rs.getString(13), rs.getString(14)
+                    ), managerId);
+        } catch (org.springframework.jdbc.BadSqlGrammarException ex) {
+            return jdbc.query("""
+                    SELECT user_id, name, email, role, status, created_at, email_verified_at
+                    FROM users
+                    WHERE assigned_manager_user_id = ? AND status = 'PENDING_APPROVAL' AND role = 'EMPLOYEE'
+                    ORDER BY created_at ASC
+                    """,
+                    (rs, row) -> new PendingRegistrationView(
+                            rs.getLong(1), rs.getString(2), rs.getString(3), rs.getString(4), rs.getString(5),
+                            rs.getTimestamp(6) != null ? rs.getTimestamp(6).toInstant() : null,
+                            rs.getTimestamp(7) != null ? rs.getTimestamp(7).toInstant() : null
+                    ), managerId);
+        }
     }
 
     @Transactional
@@ -321,8 +377,23 @@ public class ManagerAccessService {
         }
     }
 
-    public record EmployeeView(long id, String name, String email, String employeeId, String status) {}
+    public record EmployeeView(
+            long id, String name, String email, String employeeId, String status,
+            String firstName, String lastName, String jobRole, Integer age, String gender,
+            String resumeFileName, String mobileNumber) {
+        public EmployeeView(long id, String name, String email, String employeeId, String status) {
+            this(id, name, email, employeeId, status, null, null, null, null, null, null, null);
+        }
+    }
 
-    public record PendingRegistrationView(long id, String name, String email, String role, String status,
-            Instant createdAt, Instant emailVerifiedAt) {}
+    public record PendingRegistrationView(
+            long id, String name, String email, String role, String status,
+            Instant createdAt, Instant emailVerifiedAt,
+            String firstName, String lastName, String jobRole, Integer age, String gender,
+            String resumeFileName, String mobileNumber) {
+        public PendingRegistrationView(long id, String name, String email, String role, String status,
+                Instant createdAt, Instant emailVerifiedAt) {
+            this(id, name, email, role, status, createdAt, emailVerifiedAt, null, null, null, null, null, null, null);
+        }
+    }
 }

@@ -279,6 +279,7 @@ export function mapBackendManagersToSummaries(
       age: d.age ?? existing?.age,
       gender: d.gender ?? existing?.gender,
       resumeFileName: d.resumeFileName ?? existing?.resumeFileName,
+      mobileNumber: d.mobileNumber ?? existing?.mobileNumber,
     };
   });
 }

@@ -959,6 +959,33 @@ test('CSRF lifecycle and synchronization regression tests', async (t) => {
       { id: 101, name: 'Jon Bell', email: 'jon.bell@northstar.edu', department: 'Admissions', role: 'Manager', status: 'Active', assignedCount: 2, permissions: [] },
     ]);
     assert.deepEqual(emptyManagers, []);
+
+    // Manager summary preserves signup profile details including mobileNumber, jobRole, age, gender, and resumeFileName
+    const mappedManagers = mapBackendManagersToSummaries([
+      {
+        id: 21,
+        name: 'Jordan Reed',
+        email: 'jordan.reed@northstar.edu',
+        role: 'EMPLOYEE',
+        status: 'ACTIVE',
+        employeeId: 'EMP-1055',
+        assignedCount: 3,
+        permissions: ['VIEW_ASSIGNED_EMPLOYEES'],
+        firstName: 'Jordan',
+        lastName: 'Reed',
+        jobRole: 'Engineering Manager',
+        age: 34,
+        gender: 'MALE',
+        resumeFileName: 'jordan_cv.pdf',
+        mobileNumber: '+1-555-0144',
+      },
+    ], []);
+    assert.equal(mappedManagers.length, 1);
+    assert.equal(mappedManagers[0].mobileNumber, '+1-555-0144');
+    assert.equal(mappedManagers[0].jobRole, 'Engineering Manager');
+    assert.equal(mappedManagers[0].age, 34);
+    assert.equal(mappedManagers[0].gender, 'MALE');
+    assert.equal(mappedManagers[0].resumeFileName, 'jordan_cv.pdf');
   });
 
   await t.test('Employee profile self-update persists changes via PUT /api/employee/personal-details', async () => {

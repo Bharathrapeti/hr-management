@@ -2,11 +2,13 @@ package com.example.employeehr.hr.service;
 
 import com.example.employeehr.auth.service.EmailService;
 import com.example.employeehr.auth.service.OtpService;
+import com.example.employeehr.config.SchemaAutoMigrationRunner;
 import com.example.employeehr.manager.service.ManagerAccessService;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.Period;
 import java.util.List;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseEntity;
@@ -21,6 +23,8 @@ public class HrManagementService {
     private final ManagerAccessService managerAccessService;
     private final OtpService otpService;
     private final EmailService emailService;
+    @Autowired(required = false)
+    private SchemaAutoMigrationRunner schemaMigrationRunner;
 
     public HrManagementService(JdbcTemplate jdbc, ManagerAccessService managerAccessService,
             OtpService otpService, EmailService emailService) {
@@ -32,24 +36,13 @@ public class HrManagementService {
 
     public List<UserView> users() {
         try {
-            return jdbc.query(
-                    "SELECT user_id, name, email, role, status, employee_id, first_name, last_name, job_role, age, gender, resume_file_name, mobile_number FROM users ORDER BY name",
-                    (rs, row) -> new UserView(
-                            rs.getLong(1),
-                            rs.getString(2),
-                            rs.getString(3),
-                            rs.getString(4),
-                            rs.getString(5),
-                            rs.getString(6),
-                            rs.getString(7),
-                            rs.getString(8),
-                            rs.getString(9),
-                            rs.getObject(10) != null ? rs.getInt(10) : null,
-                            rs.getString(11),
-                            rs.getString(12),
-                            rs.getString(13)
-                    ));
+            return queryFullUsers();
         } catch (BadSqlGrammarException ex) {
+            if (schemaMigrationRunner != null && schemaMigrationRunner.ensureUserSchemaReady()) {
+                try {
+                    return queryFullUsers();
+                } catch (BadSqlGrammarException ignored) {}
+            }
             try {
                 return jdbc.query(
                         "SELECT user_id, name, email, role, status, employee_id, first_name, last_name, job_role, age, gender, resume_file_name FROM users ORDER BY name",
@@ -75,6 +68,26 @@ public class HrManagementService {
         }
     }
 
+    private List<UserView> queryFullUsers() {
+        return jdbc.query(
+                "SELECT user_id, name, email, role, status, employee_id, first_name, last_name, job_role, age, gender, resume_file_name, mobile_number FROM users ORDER BY name",
+                (rs, row) -> new UserView(
+                        rs.getLong(1),
+                        rs.getString(2),
+                        rs.getString(3),
+                        rs.getString(4),
+                        rs.getString(5),
+                        rs.getString(6),
+                        rs.getString(7),
+                        rs.getString(8),
+                        rs.getString(9),
+                        rs.getObject(10) != null ? rs.getInt(10) : null,
+                        rs.getString(11),
+                        rs.getString(12),
+                        rs.getString(13)
+                ));
+    }
+
     public List<UserView> eligibleManagers() {
         return jdbc.query("""
                 SELECT DISTINCT u.user_id, u.name, u.email, u.role, u.status, u.employee_id
@@ -88,45 +101,13 @@ public class HrManagementService {
 
     public List<ManagerSummaryView> managers() {
         try {
-            return jdbc.query("""
-                    SELECT DISTINCT u.user_id, u.name, u.email, u.role, u.status, u.employee_id,
-                           u.first_name, u.last_name, u.job_role, u.age, u.gender, u.resume_file_name, u.mobile_number
-                    FROM users u
-                    JOIN manager_access_requests r ON r.requesting_user_id = u.user_id
-                    WHERE u.role = 'EMPLOYEE' AND r.status = 'APPROVED'
-                    ORDER BY u.name
-                    """, (rs, row) -> {
-                        long mgrId = rs.getLong(1);
-                        List<String> perms = List.of();
-                        try {
-                            perms = permissions(mgrId);
-                        } catch (Exception ignored) {}
-                        int assignedCount = 0;
-                        try {
-                            Integer count = jdbc.queryForObject(
-                                    "SELECT COUNT(*) FROM manager_employee_assignments WHERE manager_user_id = ? AND revoked_at IS NULL",
-                                    Integer.class, mgrId);
-                            assignedCount = count != null ? count : 0;
-                        } catch (Exception ignored) {}
-                        return new ManagerSummaryView(
-                                mgrId,
-                                rs.getString(2),
-                                rs.getString(3),
-                                rs.getString(4),
-                                rs.getString(5),
-                                rs.getString(6),
-                                assignedCount,
-                                perms,
-                                rs.getString(7),
-                                rs.getString(8),
-                                rs.getString(9),
-                                rs.getObject(10) != null ? rs.getInt(10) : null,
-                                rs.getString(11),
-                                rs.getString(12),
-                                rs.getString(13)
-                        );
-                    });
+            return queryFullManagers();
         } catch (BadSqlGrammarException ex) {
+            if (schemaMigrationRunner != null && schemaMigrationRunner.ensureUserSchemaReady()) {
+                try {
+                    return queryFullManagers();
+                } catch (BadSqlGrammarException ignored) {}
+            }
             try {
                 return jdbc.query("""
                         SELECT DISTINCT u.user_id, u.name, u.email, u.role, u.status, u.employee_id
@@ -164,6 +145,47 @@ public class HrManagementService {
         }
     }
 
+    private List<ManagerSummaryView> queryFullManagers() {
+        return jdbc.query("""
+                SELECT DISTINCT u.user_id, u.name, u.email, u.role, u.status, u.employee_id,
+                       u.first_name, u.last_name, u.job_role, u.age, u.gender, u.resume_file_name, u.mobile_number
+                FROM users u
+                JOIN manager_access_requests r ON r.requesting_user_id = u.user_id
+                WHERE u.role = 'EMPLOYEE' AND r.status = 'APPROVED'
+                ORDER BY u.name
+                """, (rs, row) -> {
+                    long mgrId = rs.getLong(1);
+                    List<String> perms = List.of();
+                    try {
+                        perms = permissions(mgrId);
+                    } catch (Exception ignored) {}
+                    int assignedCount = 0;
+                    try {
+                        Integer count = jdbc.queryForObject(
+                                "SELECT COUNT(*) FROM manager_employee_assignments WHERE manager_user_id = ? AND revoked_at IS NULL",
+                                Integer.class, mgrId);
+                        assignedCount = count != null ? count : 0;
+                    } catch (Exception ignored) {}
+                    return new ManagerSummaryView(
+                            mgrId,
+                            rs.getString(2),
+                            rs.getString(3),
+                            rs.getString(4),
+                            rs.getString(5),
+                            rs.getString(6),
+                            assignedCount,
+                            perms,
+                            rs.getString(7),
+                            rs.getString(8),
+                            rs.getString(9),
+                            rs.getObject(10) != null ? rs.getInt(10) : null,
+                            rs.getString(11),
+                            rs.getString(12),
+                            rs.getString(13)
+                    );
+                });
+    }
+
     @Transactional
     public void createOrPromoteManager(String name, String email, String department, long actorId) {
         ensureHr(actorId);
@@ -175,18 +197,36 @@ public class HrManagementService {
         long userId;
         if (existing.isEmpty()) {
             String cleanName = (name != null && !name.isBlank()) ? name.trim() : "Manager";
+            String[] nameParts = cleanName.split("\\s+", 2);
+            String firstName = nameParts[0].length() > 80 ? nameParts[0].substring(0, 80) : nameParts[0];
+            String lastName = nameParts.length > 1 ? (nameParts[1].length() > 80 ? nameParts[1].substring(0, 80) : nameParts[1]) : null;
             String empId = generateNextEmployeeId();
             var key = new org.springframework.jdbc.support.GeneratedKeyHolder();
-            jdbc.update(connection -> {
-                var statement = connection.prepareStatement(
-                        "INSERT INTO users (name, email, password_hash, role, status, employee_id) VALUES (?, ?, ?, 'EMPLOYEE', 'ACTIVE', ?)",
-                        java.sql.Statement.RETURN_GENERATED_KEYS);
-                statement.setString(1, cleanName);
-                statement.setString(2, cleanEmail);
-                statement.setString(3, "INVITATION_PENDING");
-                statement.setString(4, empId);
-                return statement;
-            }, key);
+            try {
+                jdbc.update(connection -> {
+                    var statement = connection.prepareStatement(
+                            "INSERT INTO users (name, first_name, last_name, email, password_hash, role, status, employee_id, job_role) VALUES (?, ?, ?, ?, ?, 'EMPLOYEE', 'ACTIVE', ?, 'Manager')",
+                            java.sql.Statement.RETURN_GENERATED_KEYS);
+                    statement.setString(1, cleanName);
+                    statement.setString(2, firstName);
+                    statement.setString(3, lastName);
+                    statement.setString(4, cleanEmail);
+                    statement.setString(5, "INVITATION_PENDING");
+                    statement.setString(6, empId);
+                    return statement;
+                }, key);
+            } catch (BadSqlGrammarException ex) {
+                jdbc.update(connection -> {
+                    var statement = connection.prepareStatement(
+                            "INSERT INTO users (name, email, password_hash, role, status, employee_id) VALUES (?, ?, ?, 'EMPLOYEE', 'ACTIVE', ?)",
+                            java.sql.Statement.RETURN_GENERATED_KEYS);
+                    statement.setString(1, cleanName);
+                    statement.setString(2, cleanEmail);
+                    statement.setString(3, "INVITATION_PENDING");
+                    statement.setString(4, empId);
+                    return statement;
+                }, key);
+            }
             userId = key.getKey().longValue();
         } else {
             userId = existing.getFirst().userId();
@@ -235,37 +275,7 @@ public class HrManagementService {
 
     public PersonalDetailsView getPersonalDetails(long userId) {
         try {
-            var list = jdbc.query(
-                    "SELECT user_id, employee_id, name, email, gender, date_of_birth, residential_address, mobile_number, role, status, first_name, last_name, job_role, resume_file_name, age FROM users WHERE user_id = ?",
-                    (rs, row) -> {
-                        String empId = rs.getString(2);
-                        if (empId == null || empId.isBlank()) {
-                            empId = generateNextEmployeeId();
-                            try {
-                                jdbc.update("UPDATE users SET employee_id = ? WHERE user_id = ? AND (employee_id IS NULL OR employee_id = '')", empId, rs.getLong(1));
-                            } catch (Exception ignored) {}
-                        }
-                        java.sql.Date dob = rs.getDate(6);
-                        LocalDate localDob = dob != null ? dob.toLocalDate() : null;
-                        Integer age = rs.getObject(15) != null ? rs.getInt(15) : (localDob != null ? Period.between(localDob, LocalDate.now()).getYears() : null);
-                        return new PersonalDetailsView(
-                                rs.getLong(1),
-                                empId,
-                                rs.getString(3),
-                                rs.getString(4),
-                                rs.getString(5),
-                                localDob,
-                                age,
-                                rs.getString(7),
-                                rs.getString(8),
-                                rs.getString(9),
-                                rs.getString(10),
-                                rs.getString(11),
-                                rs.getString(12),
-                                rs.getString(13),
-                                rs.getString(14)
-                        );
-                    }, userId);
+            var list = queryFullPersonalDetails(userId);
             if (!list.isEmpty()) {
                 return list.getFirst();
             }
@@ -275,6 +285,14 @@ public class HrManagementService {
             }
             throw new IllegalArgumentException("User not found.");
         } catch (BadSqlGrammarException ex) {
+            if (schemaMigrationRunner != null && schemaMigrationRunner.ensureUserSchemaReady()) {
+                try {
+                    var list = queryFullPersonalDetails(userId);
+                    if (!list.isEmpty()) {
+                        return list.getFirst();
+                    }
+                } catch (BadSqlGrammarException ignored) {}
+            }
             try {
                 var legacy = queryLegacyPersonalDetails(userId);
                 if (legacy.isEmpty()) throw new IllegalArgumentException("User not found.");
@@ -289,6 +307,40 @@ public class HrManagementService {
                 throw ex2;
             }
         }
+    }
+
+    private List<PersonalDetailsView> queryFullPersonalDetails(long userId) {
+        return jdbc.query(
+                "SELECT user_id, employee_id, name, email, gender, date_of_birth, residential_address, mobile_number, role, status, first_name, last_name, job_role, resume_file_name, age FROM users WHERE user_id = ?",
+                (rs, row) -> {
+                    String empId = rs.getString(2);
+                    if (empId == null || empId.isBlank()) {
+                        empId = generateNextEmployeeId();
+                        try {
+                            jdbc.update("UPDATE users SET employee_id = ? WHERE user_id = ? AND (employee_id IS NULL OR employee_id = '')", empId, rs.getLong(1));
+                        } catch (Exception ignored) {}
+                    }
+                    java.sql.Date dob = rs.getDate(6);
+                    LocalDate localDob = dob != null ? dob.toLocalDate() : null;
+                    Integer age = rs.getObject(15) != null ? rs.getInt(15) : (localDob != null ? Period.between(localDob, LocalDate.now()).getYears() : null);
+                    return new PersonalDetailsView(
+                            rs.getLong(1),
+                            empId,
+                            rs.getString(3),
+                            rs.getString(4),
+                            rs.getString(5),
+                            localDob,
+                            age,
+                            rs.getString(7),
+                            rs.getString(8),
+                            rs.getString(9),
+                            rs.getString(10),
+                            rs.getString(11),
+                            rs.getString(12),
+                            rs.getString(13),
+                            rs.getString(14)
+                    );
+                }, userId);
     }
 
     private List<PersonalDetailsView> queryLegacyPersonalDetails(long userId) {
@@ -410,9 +462,20 @@ public class HrManagementService {
         }
         long effectiveSize = (fileSize != null && fileSize > 0) ? fileSize : decoded.length;
 
-        int updated = jdbc.update(
-                "UPDATE users SET resume_file_name = ?, resume_content_type = ?, resume_file_size = ?, resume_data = ?, updated_at = UTC_TIMESTAMP() WHERE user_id = ?",
-                cleanName, cleanType, effectiveSize, resumeData, userId);
+        int updated;
+        try {
+            updated = jdbc.update(
+                    "UPDATE users SET resume_file_name = ?, resume_content_type = ?, resume_file_size = ?, resume_data = ?, updated_at = UTC_TIMESTAMP() WHERE user_id = ?",
+                    cleanName, cleanType, effectiveSize, resumeData, userId);
+        } catch (BadSqlGrammarException ex) {
+            if (schemaMigrationRunner != null && schemaMigrationRunner.ensureUserSchemaReady()) {
+                updated = jdbc.update(
+                        "UPDATE users SET resume_file_name = ?, resume_content_type = ?, resume_file_size = ?, resume_data = ?, updated_at = UTC_TIMESTAMP() WHERE user_id = ?",
+                        cleanName, cleanType, effectiveSize, resumeData, userId);
+            } else {
+                throw ex;
+            }
+        }
         if (updated == 0) {
             throw new IllegalArgumentException("User not found.");
         }
@@ -541,7 +604,26 @@ public class HrManagementService {
             lastName = parts.length > 1 ? (parts[1].length() > 80 ? parts[1].substring(0, 80) : parts[1]) : null;
         }
 
-        int updated = jdbc.update("""
+        int updated;
+        try {
+            updated = executeUpdateOwnPersonalDetails(cleanName, firstName, lastName, normalizedGender, dateOfBirth, cleanAddress, cleanMobile, userId);
+        } catch (BadSqlGrammarException ex) {
+            if (schemaMigrationRunner != null && schemaMigrationRunner.ensureUserSchemaReady()) {
+                updated = executeUpdateOwnPersonalDetails(cleanName, firstName, lastName, normalizedGender, dateOfBirth, cleanAddress, cleanMobile, userId);
+            } else {
+                throw ex;
+            }
+        }
+        if (updated == 0) {
+            throw new IllegalArgumentException("User not found.");
+        }
+        return getPersonalDetails(userId);
+    }
+
+    private int executeUpdateOwnPersonalDetails(
+            String cleanName, String firstName, String lastName, String normalizedGender,
+            LocalDate dateOfBirth, String cleanAddress, String cleanMobile, long userId) {
+        return jdbc.update("""
                 UPDATE users
                 SET name = COALESCE(?, name),
                     first_name = COALESCE(?, first_name),
@@ -561,10 +643,6 @@ public class HrManagementService {
                 cleanAddress,
                 cleanMobile,
                 userId);
-        if (updated == 0) {
-            throw new IllegalArgumentException("User not found.");
-        }
-        return getPersonalDetails(userId);
     }
 
     @Transactional
@@ -631,50 +709,13 @@ public class HrManagementService {
 
     public List<RegistrationView> registrations() {
         try {
-            return jdbc.query("""
-                    SELECT u.user_id, u.name, u.email, u.role, u.status, u.created_at, u.email_verified_at,
-                           u.reviewed_by_hr_user_id, r.name, u.reviewed_at, u.review_reason,
-                           u.assigned_manager_user_id, m.name,
-                           CASE
-                               WHEN u.status <> 'PENDING_APPROVAL' THEN FALSE
-                               WHEN u.assigned_manager_user_id IS NULL THEN TRUE
-                               WHEN m.status <> 'ACTIVE' THEN TRUE
-                               WHEN (SELECT COUNT(*) FROM manager_access_requests mar WHERE mar.requesting_user_id = u.assigned_manager_user_id AND mar.status = 'APPROVED') = 0 THEN TRUE
-                               ELSE FALSE
-                           END AS needs_hr_review,
-                           u.first_name, u.last_name, u.job_role, u.age, u.gender, u.resume_file_name, u.mobile_number
-                    FROM users u
-                    LEFT JOIN users r ON r.user_id = u.reviewed_by_hr_user_id
-                    LEFT JOIN users m ON m.user_id = u.assigned_manager_user_id
-                    WHERE u.role = 'EMPLOYEE' AND (u.review_reason IS NULL OR u.review_reason NOT LIKE 'MANAGER%')
-                    ORDER BY
-                        CASE WHEN u.status = 'PENDING_APPROVAL' THEN 1 ELSE 2 END,
-                        u.created_at DESC
-                    """,
-                    (rs, row) -> new RegistrationView(
-                            rs.getLong(1),
-                            rs.getString(2),
-                            rs.getString(3),
-                            rs.getString(4),
-                            rs.getString(5),
-                            rs.getTimestamp(6) != null ? rs.getTimestamp(6).toInstant() : null,
-                            rs.getTimestamp(7) != null ? rs.getTimestamp(7).toInstant() : null,
-                            rs.getObject(8) != null ? rs.getLong(8) : null,
-                            rs.getString(9),
-                            rs.getTimestamp(10) != null ? rs.getTimestamp(10).toInstant() : null,
-                            rs.getString(11),
-                            rs.getObject(12) != null ? rs.getLong(12) : null,
-                            rs.getString(13),
-                            rs.getBoolean(14),
-                            rs.getString(15),
-                            rs.getString(16),
-                            rs.getString(17),
-                            rs.getObject(18) != null ? rs.getInt(18) : null,
-                            rs.getString(19),
-                            rs.getString(20),
-                            rs.getString(21)
-                    ));
+            return queryFullRegistrations();
         } catch (BadSqlGrammarException ex) {
+            if (schemaMigrationRunner != null && schemaMigrationRunner.ensureUserSchemaReady()) {
+                try {
+                    return queryFullRegistrations();
+                } catch (BadSqlGrammarException ignored) {}
+            }
             if (isMissingColumnError(ex, "first_name")
                     || isMissingColumnError(ex, "last_name")
                     || isMissingColumnError(ex, "job_role")
@@ -695,6 +736,52 @@ public class HrManagementService {
             }
             throw ex;
         }
+    }
+
+    private List<RegistrationView> queryFullRegistrations() {
+        return jdbc.query("""
+                SELECT u.user_id, u.name, u.email, u.role, u.status, u.created_at, u.email_verified_at,
+                       u.reviewed_by_hr_user_id, r.name, u.reviewed_at, u.review_reason,
+                       u.assigned_manager_user_id, m.name,
+                       CASE
+                           WHEN u.status <> 'PENDING_APPROVAL' THEN FALSE
+                           WHEN u.assigned_manager_user_id IS NULL THEN TRUE
+                           WHEN m.status <> 'ACTIVE' THEN TRUE
+                           WHEN (SELECT COUNT(*) FROM manager_access_requests mar WHERE mar.requesting_user_id = u.assigned_manager_user_id AND mar.status = 'APPROVED') = 0 THEN TRUE
+                           ELSE FALSE
+                       END AS needs_hr_review,
+                       u.first_name, u.last_name, u.job_role, u.age, u.gender, u.resume_file_name, u.mobile_number
+                FROM users u
+                LEFT JOIN users r ON r.user_id = u.reviewed_by_hr_user_id
+                LEFT JOIN users m ON m.user_id = u.assigned_manager_user_id
+                WHERE u.role = 'EMPLOYEE' AND (u.review_reason IS NULL OR u.review_reason NOT LIKE 'MANAGER%')
+                ORDER BY
+                    CASE WHEN u.status = 'PENDING_APPROVAL' THEN 1 ELSE 2 END,
+                    u.created_at DESC
+                """,
+                (rs, row) -> new RegistrationView(
+                        rs.getLong(1),
+                        rs.getString(2),
+                        rs.getString(3),
+                        rs.getString(4),
+                        rs.getString(5),
+                        rs.getTimestamp(6) != null ? rs.getTimestamp(6).toInstant() : null,
+                        rs.getTimestamp(7) != null ? rs.getTimestamp(7).toInstant() : null,
+                        rs.getObject(8) != null ? rs.getLong(8) : null,
+                        rs.getString(9),
+                        rs.getTimestamp(10) != null ? rs.getTimestamp(10).toInstant() : null,
+                        rs.getString(11),
+                        rs.getObject(12) != null ? rs.getLong(12) : null,
+                        rs.getString(13),
+                        rs.getBoolean(14),
+                        rs.getString(15),
+                        rs.getString(16),
+                        rs.getString(17),
+                        rs.getObject(18) != null ? rs.getInt(18) : null,
+                        rs.getString(19),
+                        rs.getString(20),
+                        rs.getString(21)
+                ));
     }
 
     private List<RegistrationView> fallbackRegistrationsWithAssignedManager() {

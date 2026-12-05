@@ -1,4 +1,5 @@
 import { type FormEvent, type ReactNode, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ErrorBoundary } from '@/components/error-boundary';
 import { Toaster } from '@/components/ui/toaster';
@@ -609,12 +610,13 @@ function DocumentViewerModal({
   const isPdf = doc.type.includes('pdf') || /\.pdf$/i.test(doc.name);
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm animate-in fade-in duration-150"
-      onClick={onClose}
-    >
+    <FixedModal>
+      <div
+        role="dialog"
+        aria-modal="true"
+        className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm animate-in fade-in duration-150"
+        onClick={onClose}
+      >
       <div
         className="relative max-w-3xl w-full rounded-2xl bg-white dark:bg-card border border-border shadow-2xl overflow-hidden flex flex-col max-h-[90vh]"
         onClick={(e) => e.stopPropagation()}
@@ -695,7 +697,8 @@ function DocumentViewerModal({
           )}
         </div>
       </div>
-    </div>
+      </div>
+    </FixedModal>
   );
 }
 
@@ -756,16 +759,17 @@ function DeleteConfirmationModal({
   const displayName = accountName ? (accountEmail ? `${accountName} (${accountEmail})` : accountName) : 'your account';
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm animate-in fade-in duration-150"
-      onClick={busy ? undefined : onClose}
-    >
+    <FixedModal>
       <div
-        className="relative max-w-md w-full rounded-2xl bg-white dark:bg-card border border-border p-6 shadow-2xl space-y-4"
-        onClick={(e) => e.stopPropagation()}
+        role="dialog"
+        aria-modal="true"
+        className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm animate-in fade-in duration-150"
+        onClick={busy ? undefined : onClose}
       >
+        <div
+          className="relative max-w-md w-full max-h-[90vh] overflow-y-auto rounded-2xl bg-white dark:bg-card border border-border p-6 shadow-2xl space-y-4"
+          onClick={(e) => e.stopPropagation()}
+        >
         {step === 1 ? (
           <div className="space-y-4">
             <div className="flex items-start gap-3.5">
@@ -872,8 +876,23 @@ function DeleteConfirmationModal({
           </div>
         )}
       </div>
-    </div>
+      </div>
+    </FixedModal>
   );
+}
+
+function FixedModal({ children }: { children: ReactNode }) {
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, []);
+
+  if (typeof document === 'undefined') return <>{children}</>;
+  return createPortal(children, document.body);
 }
 
 function UserAvatar({
@@ -3862,16 +3881,17 @@ function EmployeeProfile({ role, employees, setEmployees, currentUser, onResumeU
 
       {/* Lightbox / Modal for Full Photo Preview */}
       {showPhotoModal && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
-          onClick={() => setShowPhotoModal(false)}
-        >
+        <FixedModal>
           <div
-            className="relative max-w-sm w-full rounded-3xl bg-white dark:bg-card border border-border p-6 shadow-2xl text-center"
-            onClick={(e) => e.stopPropagation()}
+            role="dialog"
+            aria-modal="true"
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+            onClick={() => setShowPhotoModal(false)}
           >
+            <div
+              className="relative max-w-sm w-full max-h-[90vh] overflow-y-auto rounded-3xl bg-white dark:bg-card border border-border p-6 shadow-2xl text-center"
+              onClick={(e) => e.stopPropagation()}
+            >
             <div className="flex items-center justify-between pb-3 border-b border-border">
               <h3 className="font-bold text-foreground text-sm">Profile Photo</h3>
               <button
@@ -3935,21 +3955,23 @@ function EmployeeProfile({ role, employees, setEmployees, currentUser, onResumeU
               </Button>
             </div>
           </div>
-        </div>
+          </div>
+        </FixedModal>
       )}
 
       {/* Modal for Submitting HR Correction Requests */}
       {correctionModalOpen && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
-          onClick={() => setCorrectionModalOpen(false)}
-        >
+        <FixedModal>
           <div
-            className="relative max-w-lg w-full rounded-3xl bg-white dark:bg-card border border-border p-6 shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
+            role="dialog"
+            aria-modal="true"
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
+            onClick={() => setCorrectionModalOpen(false)}
           >
+            <div
+              className="relative max-w-lg w-full max-h-[90vh] overflow-y-auto rounded-3xl bg-white dark:bg-card border border-border p-6 shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            >
             <div className="flex items-center justify-between pb-3 border-b border-border">
               <div>
                 <h3 className="font-bold text-foreground text-sm sm:text-base">Request Official HR Record Update</h3>
@@ -3995,8 +4017,9 @@ function EmployeeProfile({ role, employees, setEmployees, currentUser, onResumeU
                 </Button>
               </div>
             </form>
+            </div>
           </div>
-        </div>
+        </FixedModal>
       )}
 
       <DocumentViewerModal doc={viewingResume} onClose={() => setViewingResume(null)} />
@@ -5363,11 +5386,14 @@ function HRManagers({ employees, setEmployees }: { employees: Employee[]; setEmp
                             </span>
                           )}
                         </div>
-                        <p className="mt-0.5 text-xs text-muted-foreground">{mgr.email}</p>
+                        <p className="mt-0.5 text-xs text-muted-foreground">
+                          {mgr.email}
+                          {mgr.mobileNumber ? ` · ${mgr.mobileNumber}` : ''}
+                        </p>
                       </div>
                     </div>
                   </td>
-                  <td className="py-4 text-muted-foreground font-medium">{mgr.department || 'Operations'}</td>
+                  <td className="py-4 text-muted-foreground font-medium">{mgr.jobRole || mgr.department || 'Operations'}</td>
                   <td className="py-4">
                     <div className="flex items-center gap-2">
                       <span className="rounded-full bg-primary/10 px-2.5 py-1 text-xs font-semibold text-primary">
@@ -5843,18 +5869,52 @@ function SettingsPage({
 function ManagerDashboard({
   leaves = seedLeaves,
   setLeaves,
+  currentUser,
+  onResumeUpdated,
 }: {
   leaves?: LeaveRequest[];
   setLeaves?: (value: LeaveRequest[] | ((prev: LeaveRequest[]) => LeaveRequest[])) => void;
+  currentUser?: AuthUser | null;
+  onResumeUpdated?: (fileName: string) => void;
 }) {
-  const [employees, setEmployees] = useState<Array<{ id: number; name: string; email: string; employeeId?: string; status: string }>>([]);
-  const [pendingRegistrations, setPendingRegistrations] = useState<Array<{ id: number; name: string; email: string; role: string; status: string; createdAt: string; emailVerifiedAt: string }>>([]);
+  const [employees, setEmployees] = useState<Array<{
+    id: number;
+    name: string;
+    email: string;
+    employeeId?: string;
+    status: string;
+    firstName?: string | null;
+    lastName?: string | null;
+    jobRole?: string | null;
+    age?: number | null;
+    gender?: string | null;
+    resumeFileName?: string | null;
+    mobileNumber?: string | null;
+  }>>([]);
+  const [pendingRegistrations, setPendingRegistrations] = useState<Array<{
+    id: number;
+    name: string;
+    email: string;
+    role: string;
+    status: string;
+    createdAt: string;
+    emailVerifiedAt: string;
+    firstName?: string | null;
+    lastName?: string | null;
+    jobRole?: string | null;
+    age?: number | null;
+    gender?: string | null;
+    resumeFileName?: string | null;
+    mobileNumber?: string | null;
+  }>>([]);
+  const [myDetails, setMyDetails] = useState<PersonalDetails | null>(null);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const [busyId, setBusyId] = useState<number | null>(null);
   const [rejectingId, setRejectingId] = useState<number | null>(null);
   const [rejectReason, setRejectReason] = useState('');
   const [viewingDoc, setViewingDoc] = useState<LeaveAttachment | null>(null);
+  const [loadingResumeId, setLoadingResumeId] = useState<number | null>(null);
   const [managerNotes, setManagerNotes] = useState<Record<string, string>>({});
 
   const refresh = () => {
@@ -5864,11 +5924,39 @@ function ManagerDashboard({
     authRequest<typeof pendingRegistrations>('/api/manager/pending-registrations')
       .then(setPendingRegistrations)
       .catch((err) => setError(err instanceof Error ? err.message : 'Unable to load pending registrations.'));
+    authRequest<PersonalDetails>('/api/employee/personal-details')
+      .then(setMyDetails)
+      .catch(() => undefined);
   };
 
   useEffect(() => {
     refresh();
-  }, []);
+  }, [currentUser?.id]);
+
+  const handleViewEmployeeResume = async (userId: number, fileName?: string | null) => {
+    setLoadingResumeId(userId);
+    setError('');
+    try {
+      const doc = await fetchResumeAttachment(`/api/auth/users/${userId}/resume`, fileName);
+      setViewingDoc(doc);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to open resume.');
+    } finally {
+      setLoadingResumeId(null);
+    }
+  };
+
+  const handleDownloadEmployeeResume = async (userId: number, fileName?: string | null) => {
+    setLoadingResumeId(userId);
+    setError('');
+    try {
+      await downloadResumeAttachment(`/api/auth/users/${userId}/resume`, fileName);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to download resume.');
+    } finally {
+      setLoadingResumeId(null);
+    }
+  };
 
   const handleApprove = async (reg: typeof pendingRegistrations[0]) => {
     if (!window.confirm(`Approve registration for ${reg.name} (${reg.email})? This will activate their employee account.`)) return;
@@ -5947,6 +6035,55 @@ function ManagerDashboard({
         </p>
       )}
 
+      {/* Manager Profile & Resume Summary */}
+      <div className="mb-8 grid gap-6 lg:grid-cols-2">
+        <div className="rounded-2xl border border-card-border bg-card p-5 shadow-sm" data-testid="card-manager-account-details">
+          <div className="mb-4 flex items-center justify-between gap-2">
+            <div>
+              <h2 className="font-bold">My account details</h2>
+              <p className="mt-0.5 text-xs text-muted-foreground">Details registered on your manager profile.</p>
+            </div>
+            <Link href="/employee/profile" className="text-xs font-semibold text-primary hover:underline flex items-center gap-1">
+              Edit profile <ArrowRight size={13} />
+            </Link>
+          </div>
+          <div className="grid grid-cols-2 gap-3 text-xs">
+            <div className="rounded-xl border border-border/70 bg-muted/20 p-2.5">
+              <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">First &amp; Last Name</p>
+              <p className="mt-0.5 font-semibold text-foreground truncate">
+                {myDetails?.name || currentUser?.name || '—'}
+              </p>
+            </div>
+            <div className="rounded-xl border border-border/70 bg-muted/20 p-2.5">
+              <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Job Role / Designation</p>
+              <p className="mt-0.5 font-semibold text-foreground truncate">
+                {myDetails?.jobRole || currentUser?.jobRole || 'Manager'}
+              </p>
+            </div>
+            <div className="rounded-xl border border-border/70 bg-muted/20 p-2.5">
+              <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Phone Number</p>
+              <p className="mt-0.5 font-semibold text-foreground truncate">
+                {myDetails?.mobileNumber || currentUser?.mobileNumber || '—'}
+              </p>
+            </div>
+            <div className="rounded-xl border border-border/70 bg-muted/20 p-2.5">
+              <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Gender &amp; Age</p>
+              <p className="mt-0.5 font-semibold text-foreground truncate">
+                {formatGender(myDetails?.gender || currentUser?.gender)}
+                {(myDetails?.age ?? currentUser?.age) != null ? ` · ${myDetails?.age ?? currentUser?.age} yrs` : ''}
+              </p>
+            </div>
+          </div>
+        </div>
+        <EmployeeResumeCard
+          currentUser={currentUser}
+          onResumeUpdated={(fileName) => {
+            onResumeUpdated?.(fileName);
+            refresh();
+          }}
+        />
+      </div>
+
       {/* Pending Registrations Assigned to Manager */}
       <div className="mb-8 rounded-2xl border border-card-border bg-card p-5 shadow-sm">
         <div className="mb-4 flex items-center justify-between">
@@ -6006,6 +6143,7 @@ function ManagerDashboard({
               <thead>
                 <tr className="border-b border-border bg-muted/30 text-xs text-muted-foreground">
                   <th className="px-4 py-3 font-medium">Employee</th>
+                  <th className="py-3 font-medium">Role &amp; Profile</th>
                   <th className="py-3 font-medium">Registered</th>
                   <th className="py-3 font-medium">Email status</th>
                   <th className="px-4 py-3 text-right font-medium">Actions</th>
@@ -6024,6 +6162,14 @@ function ManagerDashboard({
                       </div>
                     </td>
                     <td className="py-3 text-xs text-muted-foreground">
+                      <p className="font-medium text-foreground">{reg.jobRole || 'Employee'}</p>
+                      <p className="mt-0.5">
+                        {formatGender(reg.gender)}
+                        {reg.age != null ? ` · ${reg.age} yrs` : ''}
+                        {reg.mobileNumber ? ` · ${reg.mobileNumber}` : ''}
+                      </p>
+                    </td>
+                    <td className="py-3 text-xs text-muted-foreground">
                       {reg.createdAt ? new Date(reg.createdAt).toLocaleDateString() : '—'}
                     </td>
                     <td className="py-3 text-xs">
@@ -6037,6 +6183,28 @@ function ManagerDashboard({
                     </td>
                     <td className="px-4 py-3 text-right">
                       <div className="flex items-center justify-end gap-2">
+                        {reg.resumeFileName && (
+                          <>
+                            <Button
+                              testId={`button-manager-view-reg-resume-${reg.id}`}
+                              variant="ghost"
+                              className="px-2 text-xs text-primary"
+                              disabled={loadingResumeId === reg.id}
+                              onClick={() => handleViewEmployeeResume(reg.id, reg.resumeFileName)}
+                            >
+                              <Eye size={13} /> Resume
+                            </Button>
+                            <Button
+                              testId={`button-manager-download-reg-resume-${reg.id}`}
+                              variant="ghost"
+                              className="px-2 text-xs text-emerald-700"
+                              disabled={loadingResumeId === reg.id}
+                              onClick={() => handleDownloadEmployeeResume(reg.id, reg.resumeFileName)}
+                            >
+                              <Download size={13} />
+                            </Button>
+                          </>
+                        )}
                         <Button
                           testId={`button-manager-approve-${reg.id}`}
                           className="px-2.5 text-xs"
@@ -6191,15 +6359,43 @@ function ManagerDashboard({
         ) : (
           <div className="divide-y divide-border">
             {employees.map((employee) => (
-              <div key={employee.id} className="flex items-center justify-between gap-3 py-3">
+              <div key={employee.id} className="flex flex-wrap items-center justify-between gap-3 py-3">
                 <div className="flex items-center gap-3">
                   <UserAvatar user={{ id: employee.id, name: employee.name, email: employee.email, employeeId: employee.employeeId }} />
                   <div>
                     <p className="text-sm font-semibold">{employee.name}</p>
-                    <p className="text-xs text-muted-foreground">{employee.email}</p>
+                    <p className="text-xs text-muted-foreground">
+                      {employee.email}
+                      {employee.jobRole ? ` · ${employee.jobRole}` : ''}
+                      {employee.mobileNumber ? ` · ${employee.mobileNumber}` : ''}
+                    </p>
                   </div>
                 </div>
-                <Badge tone={statusTone(employee.status)}>{employee.status}</Badge>
+                <div className="flex items-center gap-2">
+                  {employee.resumeFileName && (
+                    <>
+                      <Button
+                        testId={`button-manager-view-emp-resume-${employee.id}`}
+                        variant="ghost"
+                        className="px-2 text-xs text-primary"
+                        disabled={loadingResumeId === employee.id}
+                        onClick={() => handleViewEmployeeResume(employee.id, employee.resumeFileName)}
+                      >
+                        <Eye size={13} /> View resume
+                      </Button>
+                      <Button
+                        testId={`button-manager-download-emp-resume-${employee.id}`}
+                        variant="ghost"
+                        className="px-2 text-xs text-emerald-700"
+                        disabled={loadingResumeId === employee.id}
+                        onClick={() => handleDownloadEmployeeResume(employee.id, employee.resumeFileName)}
+                      >
+                        <Download size={13} />
+                      </Button>
+                    </>
+                  )}
+                  <Badge tone={statusTone(employee.status)}>{employee.status}</Badge>
+                </div>
               </div>
             ))}
           </div>
@@ -7593,7 +7789,7 @@ function AppContent() {
     setCurrentUser((prev) => (prev ? { ...prev, ...patch } : prev));
   };
 
-  return <Switch><Route path="/"><BackendSignIn setRole={setRole} onSignIn={signIn} /></Route><Route path="/employee/dashboard">{page(<EmployeeDashboard employees={employees} attendance={attendance} leaves={leaves} currentUser={currentUser} onResumeUpdated={handleCurrentUserResumeUpdated} />)}</Route><Route path="/employee/attendance">{page(<EmployeeAttendance attendance={attendance} setAttendance={setAttendance} currentUser={currentUser} employees={employees} />)}</Route><Route path="/employee/leave">{page(<EmployeeLeave leaves={leaves} setLeaves={setLeaves} currentUser={currentUser} employees={employees} />)}</Route><Route path="/employee/profile">{page(<EmployeeProfile role={role} employees={employees} setEmployees={setEmployees} currentUser={currentUser} onResumeUpdated={handleCurrentUserResumeUpdated} onProfileUpdated={handleCurrentUserProfileUpdated} />)}</Route><Route path="/manager/dashboard">{page(<ManagerDashboard leaves={leaves} setLeaves={setLeaves} />)}</Route><Route path="/manager/leave-review">{page(<ManagerLeaveReview leaves={leaves} setLeaves={setLeaves} />)}</Route><Route path="/hr/dashboard">{hrPage(<HRDashboard employees={employees} attendance={attendance} leaves={leaves} />)}</Route><Route path="/hr/registrations">{hrPage(<HRRegistrationsPage setEmployees={setEmployees} />)}</Route><Route path="/hr/employees">{hrPage(<HREmployees employees={employees} setEmployees={setEmployees} />)}</Route><Route path="/hr/managers">{hrPage(<HRManagers employees={employees} setEmployees={setEmployees} />)}</Route><Route path="/hr/access">{hrPage(<HRAccessPage />)}</Route><Route path="/hr/leave-requests">{hrPage(<HRLeaveRequests leaves={leaves} setLeaves={setLeaves} />)}</Route><Route path="/hr/attendance">{hrPage(<HRAttendance attendance={attendance} employees={employees} />)}</Route><Route path="/hr/reports">{hrPage(<HRReports attendance={attendance} leaves={leaves} />)}</Route><Route path="/settings">{page(<SettingsPage role={role} currentUser={currentUser} setEmployees={setEmployees} />)}</Route><Route><BackendSignIn setRole={setRole} onSignIn={signIn} /></Route></Switch>;
+  return <Switch><Route path="/"><BackendSignIn setRole={setRole} onSignIn={signIn} /></Route><Route path="/employee/dashboard">{page(<EmployeeDashboard employees={employees} attendance={attendance} leaves={leaves} currentUser={currentUser} onResumeUpdated={handleCurrentUserResumeUpdated} />)}</Route><Route path="/employee/attendance">{page(<EmployeeAttendance attendance={attendance} setAttendance={setAttendance} currentUser={currentUser} employees={employees} />)}</Route><Route path="/employee/leave">{page(<EmployeeLeave leaves={leaves} setLeaves={setLeaves} currentUser={currentUser} employees={employees} />)}</Route><Route path="/employee/profile">{page(<EmployeeProfile role={role} employees={employees} setEmployees={setEmployees} currentUser={currentUser} onResumeUpdated={handleCurrentUserResumeUpdated} onProfileUpdated={handleCurrentUserProfileUpdated} />)}</Route><Route path="/manager/dashboard">{page(<ManagerDashboard leaves={leaves} setLeaves={setLeaves} currentUser={currentUser} onResumeUpdated={handleCurrentUserResumeUpdated} />)}</Route><Route path="/manager/leave-review">{page(<ManagerLeaveReview leaves={leaves} setLeaves={setLeaves} />)}</Route><Route path="/hr/dashboard">{hrPage(<HRDashboard employees={employees} attendance={attendance} leaves={leaves} />)}</Route><Route path="/hr/registrations">{hrPage(<HRRegistrationsPage setEmployees={setEmployees} />)}</Route><Route path="/hr/employees">{hrPage(<HREmployees employees={employees} setEmployees={setEmployees} />)}</Route><Route path="/hr/managers">{hrPage(<HRManagers employees={employees} setEmployees={setEmployees} />)}</Route><Route path="/hr/access">{hrPage(<HRAccessPage />)}</Route><Route path="/hr/leave-requests">{hrPage(<HRLeaveRequests leaves={leaves} setLeaves={setLeaves} />)}</Route><Route path="/hr/attendance">{hrPage(<HRAttendance attendance={attendance} employees={employees} />)}</Route><Route path="/hr/reports">{hrPage(<HRReports attendance={attendance} leaves={leaves} />)}</Route><Route path="/settings">{page(<SettingsPage role={role} currentUser={currentUser} setEmployees={setEmployees} />)}</Route><Route><BackendSignIn setRole={setRole} onSignIn={signIn} /></Route></Switch>;
 }
 function Router() { return <ErrorBoundary resetKey={window.location.pathname}><AppContent /></ErrorBoundary>; }
 function App() { return <QueryClientProvider client={queryClient}><TooltipProvider><WouterRouter base={import.meta.env.BASE_URL.replace(/\/$/, '')}><Router /></WouterRouter><Toaster /></TooltipProvider></QueryClientProvider>; }

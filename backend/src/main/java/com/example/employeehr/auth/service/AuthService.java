@@ -3,6 +3,7 @@ package com.example.employeehr.auth.service;
 import com.example.employeehr.auth.model.AuthUser;
 import com.example.employeehr.auth.controller.AuthController;
 import com.example.employeehr.config.AuthProperties;
+import com.example.employeehr.config.SchemaAutoMigrationRunner;
 import com.example.employeehr.hr.service.HrManagementService;
 import java.security.SecureRandom;
 import java.time.Duration;
@@ -12,6 +13,7 @@ import java.util.HexFormat;
 import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
@@ -28,6 +30,8 @@ public class AuthService {
     private final OtpService otpService;
     private final AuthProperties properties;
     private final SecureRandom random = new SecureRandom();
+    @Autowired(required = false)
+    private SchemaAutoMigrationRunner schemaMigrationRunner;
 
     public AuthService(
             JdbcTemplate jdbc,
@@ -128,6 +132,9 @@ public class AuthService {
         String reviewReason = isManager ? "MANAGER_REGISTRATION" : null;
         String encodedPass = passwordEncoder.encode(password);
         final String finalGender = normalizedGender;
+        boolean hasExtendedProfile = cleanFirst != null || cleanLast != null
+                || (jobRole != null && !jobRole.isBlank()) || age != null
+                || finalGender != null || cleanMobile != null || cleanResumeName != null;
 
         var existing = jdbc.query("SELECT user_id, name, status FROM users WHERE email = ?",
                 (rs, row) -> new ExistingUser(rs.getLong(1), rs.getString(2), rs.getString(3)), normalizedEmail);
@@ -135,26 +142,20 @@ public class AuthService {
             ExistingUser user = existing.getFirst();
             if ("INACTIVE".equals(user.status())) {
                 try {
-                    jdbc.update("""
-                                UPDATE users
-                                SET name = ?, first_name = ?, last_name = ?, password_hash = ?, review_reason = ?,
-                                    job_role = ?, age = ?, gender = ?, mobile_number = COALESCE(?, mobile_number),
-                                    resume_file_name = COALESCE(?, resume_file_name),
-                                    resume_content_type = COALESCE(?, resume_content_type),
-                                    resume_file_size = COALESCE(?, resume_file_size),
-                                    resume_data = COALESCE(?, resume_data),
-                                    updated_at = UTC_TIMESTAMP()
-                                WHERE user_id = ? AND status = 'INACTIVE'
-                                """,
-                            cleanName, cleanFirst, cleanLast, encodedPass, reviewReason,
-                            cleanRole, age, finalGender, cleanMobile,
-                            cleanResumeName, cleanResumeType, resumeFileSize, resumeData,
-                            user.id());
+                    updateInactiveUserFullProfile(user.id(), cleanName, cleanFirst, cleanLast, encodedPass, reviewReason,
+                            cleanRole, age, finalGender, cleanMobile, cleanResumeName, cleanResumeType, resumeFileSize, resumeData);
                 } catch (org.springframework.jdbc.BadSqlGrammarException ex) {
-                    log.warn("INACTIVE signup update fell back to legacy columns for email={}: {}", normalizedEmail, ex.getMessage());
-                    // Preserve OTP resend flow on legacy schemas without V5 profile columns
-                    jdbc.update("UPDATE users SET name = ?, password_hash = ?, updated_at = UTC_TIMESTAMP() WHERE user_id = ? AND status = 'INACTIVE'",
-                            cleanName, encodedPass, user.id());
+                    if (schemaMigrationRunner != null && schemaMigrationRunner.ensureUserSchemaReady()) {
+                        updateInactiveUserFullProfile(user.id(), cleanName, cleanFirst, cleanLast, encodedPass, reviewReason,
+                                cleanRole, age, finalGender, cleanMobile, cleanResumeName, cleanResumeType, resumeFileSize, resumeData);
+                    } else if (!hasExtendedProfile) {
+                        log.warn("INACTIVE signup update fell back to legacy columns for email={}: {}", normalizedEmail, ex.getMessage());
+                        jdbc.update("UPDATE users SET name = ?, password_hash = ?, updated_at = UTC_TIMESTAMP() WHERE user_id = ? AND status = 'INACTIVE'",
+                                cleanName, encodedPass, user.id());
+                    } else {
+                        log.error("INACTIVE signup failed because required profile columns are missing in users table for email={}: {}", normalizedEmail, ex.getMessage());
+                        throw ex;
+                    }
                 }
                 otpService.issue(user.id(), normalizedEmail, "SIGNUP", !cleanName.isBlank() ? cleanName : user.name());
                 return;
@@ -169,55 +170,39 @@ public class AuthService {
             KeyHolder keyHolder = new GeneratedKeyHolder();
 
             try {
-                // Attempt insertion with all profile columns (V1 + V3 + V4 + V5)
-                jdbc.update(connection -> {
-                    var statement = connection.prepareStatement(
-                            """
-                            INSERT INTO users (name, first_name, last_name, email, password_hash, role, status, review_reason,
-                                               job_role, age, gender, mobile_number, resume_file_name, resume_content_type, resume_file_size, resume_data)
-                            VALUES (?, ?, ?, ?, ?, 'EMPLOYEE', 'INACTIVE', ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                            """,
-                            java.sql.Statement.RETURN_GENERATED_KEYS);
-                    statement.setString(1, cleanName);
-                    statement.setString(2, cleanFirst);
-                    statement.setString(3, cleanLast);
-                    statement.setString(4, normalizedEmail);
-                    statement.setString(5, encodedPass);
-                    statement.setString(6, reviewReason);
-                    statement.setString(7, cleanRole);
-                    if (age != null) statement.setInt(8, age); else statement.setNull(8, java.sql.Types.INTEGER);
-                    statement.setString(9, finalGender);
-                    statement.setString(10, cleanMobile);
-                    statement.setString(11, cleanResumeName);
-                    statement.setString(12, cleanResumeType);
-                    if (resumeFileSize != null) statement.setLong(13, resumeFileSize); else statement.setNull(13, java.sql.Types.BIGINT);
-                    statement.setString(14, resumeData);
-                    return statement;
-                }, keyHolder);
+                insertUserFullProfile(keyHolder, cleanName, cleanFirst, cleanLast, normalizedEmail, encodedPass, reviewReason,
+                        cleanRole, age, finalGender, cleanMobile, cleanResumeName, cleanResumeType, resumeFileSize, resumeData);
             } catch (org.springframework.jdbc.BadSqlGrammarException ex) {
-                log.warn("Signup insert fell back to legacy columns for email={}: {}", normalizedEmail, ex.getMessage());
-                // Fallback for schemas without V5 profile columns
-                try {
-                    jdbc.update(connection -> {
-                        var statement = connection.prepareStatement(
-                                "INSERT INTO users (name, email, password_hash, role, status, review_reason) VALUES (?, ?, ?, 'EMPLOYEE', 'INACTIVE', ?)",
-                                java.sql.Statement.RETURN_GENERATED_KEYS);
-                        statement.setString(1, cleanName);
-                        statement.setString(2, normalizedEmail);
-                        statement.setString(3, encodedPass);
-                        statement.setString(4, reviewReason);
-                        return statement;
-                    }, keyHolder);
-                } catch (org.springframework.jdbc.BadSqlGrammarException ex2) {
-                    jdbc.update(connection -> {
-                        var statement = connection.prepareStatement(
-                                "INSERT INTO users (name, email, password_hash, role, status) VALUES (?, ?, ?, 'EMPLOYEE', 'INACTIVE')",
-                                java.sql.Statement.RETURN_GENERATED_KEYS);
-                        statement.setString(1, cleanName);
-                        statement.setString(2, normalizedEmail);
-                        statement.setString(3, encodedPass);
-                        return statement;
-                    }, keyHolder);
+                if (schemaMigrationRunner != null && schemaMigrationRunner.ensureUserSchemaReady()) {
+                    insertUserFullProfile(keyHolder, cleanName, cleanFirst, cleanLast, normalizedEmail, encodedPass, reviewReason,
+                            cleanRole, age, finalGender, cleanMobile, cleanResumeName, cleanResumeType, resumeFileSize, resumeData);
+                } else if (!hasExtendedProfile) {
+                    log.warn("Signup insert fell back to legacy columns for email={}: {}", normalizedEmail, ex.getMessage());
+                    try {
+                        jdbc.update(connection -> {
+                            var statement = connection.prepareStatement(
+                                    "INSERT INTO users (name, email, password_hash, role, status, review_reason) VALUES (?, ?, ?, 'EMPLOYEE', 'INACTIVE', ?)",
+                                    java.sql.Statement.RETURN_GENERATED_KEYS);
+                            statement.setString(1, cleanName);
+                            statement.setString(2, normalizedEmail);
+                            statement.setString(3, encodedPass);
+                            statement.setString(4, reviewReason);
+                            return statement;
+                        }, keyHolder);
+                    } catch (org.springframework.jdbc.BadSqlGrammarException ex2) {
+                        jdbc.update(connection -> {
+                            var statement = connection.prepareStatement(
+                                    "INSERT INTO users (name, email, password_hash, role, status) VALUES (?, ?, ?, 'EMPLOYEE', 'INACTIVE')",
+                                    java.sql.Statement.RETURN_GENERATED_KEYS);
+                            statement.setString(1, cleanName);
+                            statement.setString(2, normalizedEmail);
+                            statement.setString(3, encodedPass);
+                            return statement;
+                        }, keyHolder);
+                    }
+                } else {
+                    log.error("Signup insert failed because required profile columns are missing in users table for email={}: {}", normalizedEmail, ex.getMessage());
+                    throw ex;
                 }
             }
 
@@ -338,63 +323,96 @@ public class AuthService {
             } catch (Exception ignored) {}
         }
 
-        String firstName = null;
-        String lastName = null;
-        String jobRole = null;
-        Integer age = null;
-        String gender = null;
-        String resumeFileName = null;
-        String mobileNumber = null;
-        try {
-            var details = jdbc.query(
-                    "SELECT first_name, last_name, job_role, age, gender, resume_file_name, mobile_number FROM users WHERE user_id = ?",
-                    (rs, row) -> new Object[]{
-                            rs.getString(1),
-                            rs.getString(2),
-                            rs.getString(3),
-                            rs.getObject(4) != null ? rs.getInt(4) : null,
-                            rs.getString(5),
-                            rs.getString(6),
-                            rs.getString(7)
-                    }, user.id());
-            if (!details.isEmpty()) {
-                Object[] row = details.getFirst();
-                firstName = (String) row[0];
-                lastName = (String) row[1];
-                jobRole = (String) row[2];
-                age = (Integer) row[3];
-                gender = (String) row[4];
-                resumeFileName = (String) row[5];
-                mobileNumber = (String) row[6];
-            }
-        } catch (Exception ex) {
-            try {
-                var details = jdbc.query(
-                        "SELECT first_name, last_name, job_role, age, gender, resume_file_name FROM users WHERE user_id = ?",
-                        (rs, row) -> new Object[]{
-                                rs.getString(1),
-                                rs.getString(2),
-                                rs.getString(3),
-                                rs.getObject(4) != null ? rs.getInt(4) : null,
-                                rs.getString(5),
-                                rs.getString(6)
-                        }, user.id());
-                if (!details.isEmpty()) {
-                    Object[] row = details.getFirst();
-                    firstName = (String) row[0];
-                    lastName = (String) row[1];
-                    jobRole = (String) row[2];
-                    age = (Integer) row[3];
-                    gender = (String) row[4];
-                    resumeFileName = (String) row[5];
-                }
-            } catch (Exception ignored) {}
-        }
-
+        Object[] ext = loadUserExtendedDetails(user.id());
         return new AuthController.LoginResponse(
                 user.id(), user.name(), user.email(), effectiveRole, roles, permissions, employeeId,
-                firstName, lastName, jobRole, age, gender, resumeFileName, mobileNumber
+                (String) ext[0], (String) ext[1], (String) ext[2], (Integer) ext[3],
+                (String) ext[4], (String) ext[5], (String) ext[6]
         );
+    }
+
+    private Object[] loadUserExtendedDetails(long userId) {
+        final String fullSql = "SELECT first_name, last_name, job_role, age, gender, resume_file_name, mobile_number FROM users WHERE user_id = ?";
+        try {
+            return queryExtendedDetailsRow(fullSql, userId, true);
+        } catch (org.springframework.jdbc.BadSqlGrammarException ex) {
+            if (schemaMigrationRunner != null && schemaMigrationRunner.ensureUserSchemaReady()) {
+                try {
+                    return queryExtendedDetailsRow(fullSql, userId, true);
+                } catch (Exception ignored) {}
+            }
+            try {
+                return queryExtendedDetailsRow(
+                        "SELECT first_name, last_name, job_role, age, gender, resume_file_name FROM users WHERE user_id = ?",
+                        userId, false);
+            } catch (Exception ignored) {}
+        } catch (Exception ignored) {}
+        return new Object[]{null, null, null, null, null, null, null};
+    }
+
+    private Object[] queryExtendedDetailsRow(String sql, long userId, boolean includesMobile) {
+        var details = jdbc.query(sql, (rs, row) -> new Object[]{
+                rs.getString(1),
+                rs.getString(2),
+                rs.getString(3),
+                rs.getObject(4) != null ? rs.getInt(4) : null,
+                rs.getString(5),
+                rs.getString(6),
+                includesMobile ? rs.getString(7) : null
+        }, userId);
+        return details.isEmpty() ? new Object[]{null, null, null, null, null, null, null} : details.getFirst();
+    }
+
+    private void updateInactiveUserFullProfile(
+            long userId, String cleanName, String cleanFirst, String cleanLast, String encodedPass,
+            String reviewReason, String cleanRole, Integer age, String finalGender, String cleanMobile,
+            String cleanResumeName, String cleanResumeType, Long resumeFileSize, String resumeData) {
+        jdbc.update("""
+                    UPDATE users
+                    SET name = ?, first_name = ?, last_name = ?, password_hash = ?, review_reason = ?,
+                        job_role = ?, age = ?, gender = ?, mobile_number = COALESCE(?, mobile_number),
+                        resume_file_name = COALESCE(?, resume_file_name),
+                        resume_content_type = COALESCE(?, resume_content_type),
+                        resume_file_size = COALESCE(?, resume_file_size),
+                        resume_data = COALESCE(?, resume_data),
+                        updated_at = UTC_TIMESTAMP()
+                    WHERE user_id = ? AND status = 'INACTIVE'
+                    """,
+                cleanName, cleanFirst, cleanLast, encodedPass, reviewReason,
+                cleanRole, age, finalGender, cleanMobile,
+                cleanResumeName, cleanResumeType, resumeFileSize, resumeData,
+                userId);
+    }
+
+    private void insertUserFullProfile(
+            KeyHolder keyHolder, String cleanName, String cleanFirst, String cleanLast,
+            String normalizedEmail, String encodedPass, String reviewReason, String cleanRole,
+            Integer age, String finalGender, String cleanMobile, String cleanResumeName,
+            String cleanResumeType, Long resumeFileSize, String resumeData) {
+        jdbc.update(connection -> {
+            var statement = connection.prepareStatement(
+                    """
+                    INSERT INTO users (name, first_name, last_name, email, password_hash, role, status, review_reason,
+                                       job_role, age, gender, mobile_number, resume_file_name, resume_content_type, resume_file_size, resume_data)
+                    VALUES (?, ?, ?, ?, ?, 'EMPLOYEE', 'INACTIVE', ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    java.sql.Statement.RETURN_GENERATED_KEYS);
+            statement.setString(1, cleanName);
+            statement.setString(2, cleanFirst);
+            statement.setString(3, cleanLast);
+            statement.setString(4, normalizedEmail);
+            statement.setString(5, encodedPass);
+            statement.setString(6, reviewReason);
+            statement.setString(7, cleanRole);
+            if (age != null) statement.setInt(8, age); else statement.setNull(8, java.sql.Types.INTEGER);
+            statement.setString(9, finalGender);
+            statement.setString(10, cleanMobile);
+            statement.setString(11, cleanResumeName);
+            statement.setString(12, cleanResumeType);
+            if (resumeFileSize != null) statement.setLong(13, resumeFileSize); else statement.setNull(13, java.sql.Types.BIGINT);
+            statement.setString(14, resumeData);
+            return statement;
+        }, keyHolder);
     }
 
     private void validateLoginType(AuthUser user, String loginType) {

@@ -291,4 +291,24 @@ class HrApprovalWorkflowTest {
         verify(jdbc).update(contains("UPDATE manager_access_requests SET status = 'APPROVED'"), eq(hrUserId), eq(requestId), eq(hrUserId));
         verify(jdbc).update(contains("UPDATE users SET status = 'ACTIVE'"), eq(hrUserId), eq(targetUserId));
     }
+
+    @Test
+    void extendedSignupFailsLoudlyInsteadOfDroppingProfileFieldsOnMissingColumnError() {
+        when(passwordEncoder.encode("StrongPass1")).thenReturn("hashed");
+        when(jdbc.query(contains("SELECT user_id, name, status FROM users WHERE email = ?"),
+                any(RowMapper.class), eq("bharath@example.com")))
+                .thenReturn(List.of());
+        when(jdbc.update(any(org.springframework.jdbc.core.PreparedStatementCreator.class),
+                any(org.springframework.jdbc.support.KeyHolder.class)))
+                .thenThrow(new org.springframework.jdbc.BadSqlGrammarException("signup", "INSERT INTO users",
+                        new java.sql.SQLException("Unknown column 'mobile_number' in 'field list'", "42S22", 1054)));
+
+        var req = new AuthController.SignupRequest(
+                "Bharath Rapeti", "Bharath", "Rapeti", "bharath@example.com", "StrongPass1", "StrongPass1",
+                "EMPLOYEE", "Software Engineer", 25, "Male", "resume.pdf", "application/pdf", 1024L,
+                "data:application/pdf;base64,JVBERi0=", "+91 9876543210");
+
+        assertThatThrownBy(() -> authService.signup(req))
+                .isInstanceOf(org.springframework.jdbc.BadSqlGrammarException.class);
+    }
 }
