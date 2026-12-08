@@ -5,10 +5,10 @@ import { ErrorBoundary } from '@/components/error-boundary';
 import { Toaster } from '@/components/ui/toaster';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import {
-  Activity, AlertCircle, AlertTriangle, ArrowRight, BarChart3, Bell, CalendarCheck2,
+  Activity, AlertCircle, AlertTriangle, ArrowRight, BarChart3, Bell, Briefcase, CalendarCheck2,
   CalendarDays, Camera, Check, CheckCircle2, ChevronDown, CircleHelp, Clock3, Download,
-  ExternalLink, Eye, File, FileCheck, FilePlus, FileText, Filter, LayoutDashboard, ListFilter, LogOut, Mail, Menu,
-  Paperclip, Pencil, Plus, Search, Settings, ShieldCheck, Trash2, UploadCloud, UserCheck, UserCog, UserRound, Users,
+  ExternalLink, Eye, EyeOff, File, FileCheck, FilePlus, FileText, Filter, LayoutDashboard, ListFilter, Lock, LogIn, LogOut, Mail, Menu,
+  Paperclip, Pencil, Plus, Search, Send, Settings, ShieldCheck, Trash2, UploadCloud, UserCheck, UserCog, UserPlus, UserRound, Users,
   X, XCircle
 } from 'lucide-react';
 import { Link, Route, Switch, Router as WouterRouter, useLocation } from 'wouter';
@@ -990,8 +990,18 @@ function StatCard({ label, value, detail, icon: Icon, accent = 'teal' }: { label
   return <div className="rounded-2xl border border-card-border bg-card p-5 shadow-sm transition-transform duration-200 hover:-translate-y-0.5"><div className="flex items-start justify-between"><div><p className="text-sm font-medium text-muted-foreground">{label}</p><p className="mt-2 text-3xl font-bold tracking-[-.04em]">{value}</p></div><div className={cx('rounded-xl p-2.5', colors[accent])}><Icon size={19} /></div></div><p className="mt-4 text-xs text-muted-foreground">{detail}</p></div>;
 }
 
-function LogoMark() {
-  return <div className="flex items-center gap-3"><div className="grid h-10 w-10 place-items-center rounded-xl bg-primary text-primary-foreground shadow-md"><Clock3 size={21} strokeWidth={2.5} /></div><div><p className="text-[15px] font-bold leading-none tracking-tight text-white">Meridian</p><p className="mt-1 text-[10px] font-semibold uppercase tracking-[.18em] text-slate-400">People operations</p></div></div>;
+function LogoMark({ lightBackground = false, round = false }: { lightBackground?: boolean; round?: boolean } = {}) {
+  return (
+    <div className="flex items-center gap-3">
+      <div className={cx('grid h-10 w-10 place-items-center bg-[#189b6d] text-white shadow-md', round ? 'rounded-full ring-4 ring-emerald-400/20' : 'rounded-xl bg-primary text-primary-foreground')}>
+        <Clock3 size={21} strokeWidth={2.5} />
+      </div>
+      <div>
+        <p className={cx('text-[16px] font-bold leading-none tracking-tight', lightBackground ? 'text-slate-900' : 'text-white')}>Meridian</p>
+        <p className={cx('mt-1 text-[10px] font-semibold uppercase tracking-[.18em]', lightBackground ? 'text-slate-500' : 'text-slate-300/80')}>People operations</p>
+      </div>
+    </div>
+  );
 }
 
 function Shell({ role, setRole, onSignOut, currentUser, children }: { role: Role; setRole: (role: Role) => void; onSignOut: () => void; currentUser?: AuthUser | null; children: ReactNode }) {
@@ -1389,6 +1399,7 @@ function BackendSignIn({ setRole, onSignIn }: { setRole: (role: Role) => void; o
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const [cooldown, setCooldown] = useState(0);
+  const [showPassword, setShowPassword] = useState(false);
 
   useEffect(() => {
     if (cooldown <= 0) return;
@@ -1608,252 +1619,526 @@ function BackendSignIn({ setRole, onSignIn }: { setRole: (role: Role) => void; o
       ? 'Create a manager account and verify your email. HR approval is required before sign in.'
       : 'Create an employee account and verify your email. HR approval is required before sign in.'
     : 'Verify your email before setting a new password.';
-  return <div className="grain min-h-[100dvh] bg-[#eff4f0]"><div className="mx-auto grid min-h-[100dvh] max-w-[1440px] lg:grid-cols-[1.05fr_.95fr]">
-    <div className="relative hidden overflow-hidden bg-sidebar p-10 lg:flex lg:flex-col lg:justify-between"><div><LogoMark /><div className="mt-28 max-w-lg"><div className="mono mb-5 text-xs font-bold uppercase tracking-[.2em] text-sidebar-primary">A better rhythm for work</div><h1 className="text-6xl font-bold leading-[.96] tracking-[-.065em] text-white">Every hour,<br /><span className="text-sidebar-primary">accounted for.</span></h1><p className="mt-7 max-w-md text-base leading-7 text-slate-400">A clear, human way to keep attendance, leave, and people records moving together.</p></div></div><div className="flex items-center justify-between text-xs text-slate-500"><span>Meridian HR</span><span className="flex items-center gap-2"><ShieldCheck size={14} /> Private by design</span></div></div>
-    <div className="flex items-center justify-center p-6 sm:p-12"><div className={cx('w-full transition-all', mode === 'signup' && step === 'form' ? 'max-w-[490px]' : 'max-w-[440px]')}><div className="mb-12 lg:hidden"><LogoMark /></div><div className="mb-8"><Badge tone="info"><Activity size={12} /> Secure sign in</Badge><h2 className="mt-5 text-3xl font-bold tracking-[-.04em]">{title}</h2><p className="mt-2 text-sm leading-6 text-muted-foreground">{detail}</p></div>
-      <form onSubmit={submit} className="space-y-4">
-        {mode === 'login' && <label className="block text-sm font-medium">Sign in as<select data-testid="select-login-type" value={loginType} onChange={(event) => setLoginType(event.target.value as 'EMPLOYEE' | 'HR' | 'MANAGER')} className="mt-2 h-11 w-full rounded-lg border border-input bg-card px-3 text-sm outline-none focus:border-primary"><option value="EMPLOYEE">Employee</option><option value="HR">HR administrator</option><option value="MANAGER">Manager</option></select></label>}
-        {mode === 'signup' && step === 'form' && (
-          <label className="block text-sm font-medium">
-            Account type
-            <select
-              data-testid="select-signup-account-type"
-              value={signupType}
-              onChange={(event) => setSignupType(event.target.value as 'EMPLOYEE' | 'MANAGER')}
-              className="mt-1.5 h-10 w-full rounded-lg border border-input bg-card px-3 text-sm outline-none focus:border-primary"
-            >
-              <option value="EMPLOYEE">Employee</option>
-              <option value="MANAGER">Manager</option>
-            </select>
-          </label>
-        )}
-        {mode === 'signup' && step === 'form' && (
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <label className="block text-sm font-medium">
-              First name *
-              <input
-                data-testid="input-signup-first-name"
-                required
-                value={form.firstName}
-                onChange={(event) => update('firstName', event.target.value)}
-                placeholder="e.g. Maya"
-                className="mt-1.5 h-10 w-full rounded-lg border border-input bg-card px-3 text-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/10"
-              />
-            </label>
-            <label className="block text-sm font-medium">
-              Last name *
-              <input
-                data-testid="input-signup-last-name"
-                required
-                value={form.lastName}
-                onChange={(event) => update('lastName', event.target.value)}
-                placeholder="e.g. Chen"
-                className="mt-1.5 h-10 w-full rounded-lg border border-input bg-card px-3 text-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/10"
-              />
-            </label>
-          </div>
-        )}
-        <label className="block text-sm font-medium">Email address *<input required type="email" autoComplete="email" value={form.email} onChange={(event) => update('email', event.target.value)} placeholder={signupType === 'MANAGER' && mode === 'signup' ? 'manager@northstar.edu' : 'you@northstar.edu'} className="mt-1.5 h-10 w-full rounded-lg border border-input bg-card px-3 text-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/10" /></label>
-        {mode === 'signup' && step === 'form' && (
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <label className="block text-sm font-medium">
-              Job role / Designation *
-              <input
-                data-testid="input-signup-job-role"
-                required
-                value={form.jobRole}
-                onChange={(event) => update('jobRole', event.target.value)}
-                placeholder={signupType === 'MANAGER' ? 'e.g. Operations Manager' : 'e.g. Software Developer'}
-                className="mt-1.5 h-10 w-full rounded-lg border border-input bg-card px-3 text-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/10"
-              />
-            </label>
-            <label className="block text-sm font-medium">
-              Age *
-              <input
-                data-testid="input-signup-age"
-                required
-                type="number"
-                min={18}
-                max={99}
-                value={form.age}
-                onChange={(event) => update('age', event.target.value)}
-                placeholder="18 - 99"
-                className="mt-1.5 h-10 w-full rounded-lg border border-input bg-card px-3 text-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/10"
-              />
-            </label>
-          </div>
-        )}
-        {mode === 'signup' && step === 'form' && (
-          <label className="block text-sm font-medium">
-            Phone number *
-            <input
-              data-testid="input-signup-mobile"
-              required
-              type="tel"
-              autoComplete="tel"
-              value={form.mobileNumber}
-              onChange={(event) => update('mobileNumber', event.target.value)}
-              placeholder="e.g. +1 (555) 234-5678"
-              className="mt-1.5 h-10 w-full rounded-lg border border-input bg-card px-3 text-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/10"
-            />
-          </label>
-        )}
-        {mode === 'signup' && step === 'form' && (
-          <div>
-            <span className="block text-sm font-medium mb-1.5">Gender *</span>
-            <div className="grid grid-cols-2 gap-3">
-              <label className={cx(
-                'flex items-center gap-2.5 rounded-lg border p-2.5 cursor-pointer text-sm font-medium transition-all',
-                form.gender === 'Male' ? 'border-primary bg-primary/5 text-primary' : 'border-input bg-card text-muted-foreground hover:text-foreground'
-              )}>
-                <input
-                  type="radio"
-                  name="gender"
-                  value="Male"
-                  checked={form.gender === 'Male'}
-                  onChange={() => update('gender', 'Male')}
-                  className="accent-primary"
-                />
-                Male
-              </label>
-              <label className={cx(
-                'flex items-center gap-2.5 rounded-lg border p-2.5 cursor-pointer text-sm font-medium transition-all',
-                form.gender === 'Female' ? 'border-primary bg-primary/5 text-primary' : 'border-input bg-card text-muted-foreground hover:text-foreground'
-              )}>
-                <input
-                  type="radio"
-                  name="gender"
-                  value="Female"
-                  checked={form.gender === 'Female'}
-                  onChange={() => update('gender', 'Female')}
-                  className="accent-primary"
-                />
-                Female
-              </label>
+  return (
+    <div className="min-h-[100dvh] bg-[#f4f9f7] lg:grid lg:grid-cols-[1.08fr_.92fr]">
+      {/* Left Hero Panel matching Meridian Login Design */}
+      <div className="relative hidden overflow-hidden bg-[#081f24] px-10 py-8 text-white lg:flex lg:flex-col lg:justify-between xl:px-14 xl:py-10">
+        <img
+          src="/login-team-hero.jpg"
+          alt="Meridian collaboration"
+          className="pointer-events-none absolute inset-0 h-full w-full object-cover object-bottom"
+        />
+        <div
+          className="pointer-events-none absolute inset-0"
+          style={{
+            background:
+              'linear-gradient(180deg, rgba(7,28,33,0.92) 0%, rgba(8,40,41,0.72) 45%, rgba(7,26,31,0.35) 75%, rgba(6,22,27,0.88) 100%)',
+          }}
+        />
+        <div
+          className="pointer-events-none absolute inset-0 opacity-20"
+          style={{
+            backgroundImage:
+              'linear-gradient(to right, rgba(90,228,168,0.18) 1px, transparent 1px), linear-gradient(to bottom, rgba(90,228,168,0.18) 1px, transparent 1px)',
+            backgroundSize: '42px 42px',
+          }}
+        />
+        {/* Curved organic edge transitioning to the light right panel */}
+        <svg
+          aria-hidden="true"
+          viewBox="0 0 90 900"
+          preserveAspectRatio="none"
+          className="pointer-events-none absolute inset-y-0 -right-px z-10 h-full w-16 xl:w-20"
+        >
+          <path
+            d="M 48 0 C 6 190, 86 380, 32 570 C 4 680, 62 790, 28 900 L 90 900 L 90 0 Z"
+            fill="#f4f9f7"
+          />
+        </svg>
+
+        <div className="relative z-10 pr-10">
+          <LogoMark round />
+          <div className="mt-10 max-w-lg xl:mt-12">
+            <div className="mb-4 flex items-center gap-3">
+              <span className="text-[11px] font-bold uppercase tracking-[0.2em] text-[#e7af41]">
+                A better rhythm for work
+              </span>
+              <span className="h-px flex-1 max-w-[140px] bg-gradient-to-r from-[#e7af41]/70 to-transparent" />
             </div>
-          </div>
-        )}
-        {mode === 'signup' && step === 'form' ? (
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <label className="block text-sm font-medium">
-              Password *
-              <input
-                data-testid="input-signup-password"
-                required
-                type="password"
-                autoComplete="new-password"
-                minLength={8}
-                value={form.password}
-                onChange={(event) => update('password', event.target.value)}
-                placeholder="Min 8 characters"
-                className="mt-1.5 h-10 w-full rounded-lg border border-input bg-card px-3 text-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/10"
-              />
-            </label>
-            <label className="block text-sm font-medium">
-              Confirm password *
-              <input
-                data-testid="input-signup-confirm-password"
-                required
-                type="password"
-                autoComplete="new-password"
-                minLength={8}
-                value={form.confirmPassword}
-                onChange={(event) => update('confirmPassword', event.target.value)}
-                placeholder="Re-enter password"
-                className="mt-1.5 h-10 w-full rounded-lg border border-input bg-card px-3 text-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/10"
-              />
-            </label>
-          </div>
-        ) : (
-          (mode === 'login' || (mode === 'reset' && step === 'otp')) && (
-            <label className="block text-sm font-medium">
-              {mode === 'reset' ? 'New password' : 'Password'}
-              <input
-                required
-                type="password"
-                autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
-                minLength={mode !== 'login' ? 8 : undefined}
-                value={form.password}
-                onChange={(event) => update('password', event.target.value)}
-                placeholder="At least 8 characters"
-                className="mt-1.5 h-10 w-full rounded-lg border border-input bg-card px-3 text-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/10"
-              />
-            </label>
-          )
-        )}
-        {mode === 'reset' && step === 'otp' && (
-          <label className="block text-sm font-medium">
-            Confirm new password
-            <input
-              required
-              type="password"
-              autoComplete="new-password"
-              minLength={8}
-              value={form.confirmPassword}
-              onChange={(event) => update('confirmPassword', event.target.value)}
-              className="mt-1.5 h-10 w-full rounded-lg border border-input bg-card px-3 text-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/10"
-            />
-          </label>
-        )}
-        {mode === 'signup' && step === 'form' && (
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between">
-              <span className="block text-sm font-medium">Resume (PDF, DOC, DOCX - max 10MB) *</span>
-              {resume && (
-                <span className="text-xs text-emerald-600 font-semibold flex items-center gap-1">
-                  <Check size={12} /> Ready
-                </span>
-              )}
-            </div>
-            {!resume ? (
-              <label
-                data-testid="dropzone-signup-resume"
-                className="flex flex-col items-center justify-center rounded-xl border-2 border-dashed border-input hover:border-primary bg-card/60 hover:bg-card/90 p-3.5 transition-colors cursor-pointer text-center group"
-              >
-                <UploadCloud size={24} className="text-muted-foreground group-hover:text-primary transition-colors mb-1.5" />
-                <span className="text-xs font-semibold text-foreground">Click to upload your resume</span>
-                <span className="text-[11px] text-muted-foreground mt-0.5">Supports PDF or DOCX up to 10MB</span>
-                <input
-                  data-testid="input-signup-resume-file"
-                  type="file"
-                  accept=".pdf,.doc,.docx,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-                  className="hidden"
-                  onChange={handleResumeChange}
-                />
-              </label>
-            ) : (
-              <div className="flex items-center justify-between rounded-xl border border-emerald-200 bg-emerald-50/70 dark:bg-emerald-950/30 p-2.5">
-                <div className="flex items-center gap-2.5 overflow-hidden">
-                  <FileText size={18} className="text-emerald-700 shrink-0" />
-                  <div className="truncate">
-                    <p className="text-xs font-bold text-foreground truncate" data-testid="text-resume-filename">{resume.fileName}</p>
-                    <p className="text-[11px] text-muted-foreground">{(resume.fileSize / 1024).toFixed(1)} KB</p>
-                  </div>
+            <h1 className="text-5xl font-bold leading-[1.04] tracking-[-0.03em] text-white xl:text-[54px]">
+              Every hour,
+              <br />
+              <span className="text-[#5ae4a8]">accounted for.</span>
+            </h1>
+            <p className="mt-4 max-w-md text-[15px] leading-6 text-slate-200/90">
+              A clear, human way to keep attendance, leave, and people records moving together.
+            </p>
+            <div className="mt-6 space-y-2.5">
+              {[
+                { icon: CalendarCheck2, label: 'Track Attendance' },
+                { icon: Send, label: 'Manage Leave' },
+                { icon: Users, label: 'People Records' },
+              ].map(({ icon: ItemIcon, label }) => (
+                <div key={label} className="flex items-center gap-3">
+                  <span className="grid h-8 w-8 place-items-center rounded-lg border border-emerald-300/20 bg-emerald-400/15 text-[#5ae4a8] backdrop-blur-sm">
+                    <ItemIcon size={15} />
+                  </span>
+                  <span className="text-sm font-medium text-white/95">{label}</span>
                 </div>
-                <button
-                  type="button"
-                  data-testid="button-remove-resume"
-                  onClick={() => setResume(null)}
-                  className="p-1 text-muted-foreground hover:text-rose-600 transition-colors"
-                  title="Remove resume"
+              ))}
+            </div>
+          </div>
+        </div>
+
+        <div className="relative z-10 flex items-center gap-2.5 pt-6 text-xs text-slate-200/85">
+          <ShieldCheck size={15} className="text-[#5ae4a8]" />
+          <span>Secure</span>
+          <span className="text-slate-400">•</span>
+          <span>Reliable</span>
+          <span className="text-slate-400">•</span>
+          <span>Built for People</span>
+        </div>
+      </div>
+
+      {/* Right Sign-in Card Panel */}
+      <div className="flex min-h-[100dvh] items-center justify-center bg-[#f4f9f7] px-5 py-8 sm:px-10">
+        <div
+          className={cx(
+            'relative w-full overflow-hidden rounded-[26px] border border-emerald-950/[0.06] bg-white p-7 shadow-[0_22px_60px_-15px_rgba(10,45,35,0.14)] transition-all sm:p-9',
+            mode === 'signup' && step === 'form' ? 'max-w-[500px]' : 'max-w-[440px]'
+          )}
+        >
+          {/* Decorative top-right mint corner accent */}
+          <div aria-hidden="true" className="pointer-events-none absolute -right-12 -top-12 h-36 w-36 rounded-full bg-emerald-400/15" />
+          <div aria-hidden="true" className="pointer-events-none absolute -right-4 -top-4 h-20 w-20 rounded-full bg-emerald-300/20" />
+
+          <div className="relative z-10 mb-6 lg:hidden">
+            <LogoMark lightBackground round />
+          </div>
+
+          <div className="relative z-10 mb-6">
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200/80 bg-[#e9f8f0] px-3 py-1 text-xs font-semibold text-[#0c7a56]">
+              <Lock size={12} /> Secure sign in
+            </span>
+            <h2 className="mt-4 text-[30px] font-bold leading-tight tracking-[-0.03em] text-[#111827]">{title}</h2>
+            <p className="mt-1.5 text-sm text-[#5b666d]">{detail}</p>
+          </div>
+
+          <form onSubmit={submit} className="relative z-10 space-y-4">
+            {mode === 'login' && (
+              <label className="block text-[13px] font-semibold text-slate-700">
+                Sign in as
+                <div className="relative mt-1.5 flex h-11 w-full items-center rounded-xl border border-slate-200 bg-[#fbfdfc] pl-10 pr-9 text-sm font-medium text-slate-800 transition-colors focus-within:border-[#0f8b64] focus-within:ring-2 focus-within:ring-emerald-500/15">
+                  <Briefcase size={16} className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                  <span className="truncate">
+                    {loginType === 'HR' ? 'HR administrator' : loginType === 'MANAGER' ? 'Manager' : 'Employee'}
+                  </span>
+                  <ChevronDown size={16} className="pointer-events-none absolute right-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                  <select
+                    data-testid="select-login-type"
+                    value={loginType}
+                    onChange={(event) => setLoginType(event.target.value as 'EMPLOYEE' | 'HR' | 'MANAGER')}
+                    className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+                  >
+                    <option value="EMPLOYEE">Employee</option>
+                    <option value="HR">HR administrator</option>
+                    <option value="MANAGER">Manager</option>
+                  </select>
+                </div>
+              </label>
+            )}
+            {mode === 'signup' && step === 'form' && (
+              <label className="block text-[13px] font-semibold text-slate-700">
+                Account type
+                <select
+                  data-testid="select-signup-account-type"
+                  value={signupType}
+                  onChange={(event) => setSignupType(event.target.value as 'EMPLOYEE' | 'MANAGER')}
+                  className="mt-1.5 h-10 w-full rounded-xl border border-slate-200 bg-[#fbfdfc] px-3 text-sm text-slate-800 outline-none focus:border-[#0f8b64] focus:ring-2 focus:ring-emerald-500/15"
                 >
-                  <X size={15} />
-                </button>
+                  <option value="EMPLOYEE">Employee</option>
+                  <option value="MANAGER">Manager</option>
+                </select>
+              </label>
+            )}
+            {mode === 'signup' && step === 'form' && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <label className="block text-[13px] font-semibold text-slate-700">
+                  First name <span className="text-rose-500">*</span>
+                  <input
+                    data-testid="input-signup-first-name"
+                    required
+                    value={form.firstName}
+                    onChange={(event) => update('firstName', event.target.value)}
+                    placeholder="e.g. Maya"
+                    className="mt-1.5 h-10 w-full rounded-xl border border-slate-200 bg-[#fbfdfc] px-3 text-sm text-slate-800 outline-none focus:border-[#0f8b64] focus:ring-2 focus:ring-emerald-500/15"
+                  />
+                </label>
+                <label className="block text-[13px] font-semibold text-slate-700">
+                  Last name <span className="text-rose-500">*</span>
+                  <input
+                    data-testid="input-signup-last-name"
+                    required
+                    value={form.lastName}
+                    onChange={(event) => update('lastName', event.target.value)}
+                    placeholder="e.g. Chen"
+                    className="mt-1.5 h-10 w-full rounded-xl border border-slate-200 bg-[#fbfdfc] px-3 text-sm text-slate-800 outline-none focus:border-[#0f8b64] focus:ring-2 focus:ring-emerald-500/15"
+                  />
+                </label>
               </div>
             )}
-            {resumeError && <p className="text-xs text-rose-600 font-medium">{resumeError}</p>}
+            <label className="block text-[13px] font-semibold text-slate-700">
+              Email address <span className="text-rose-500">*</span>
+              <div className="relative mt-1.5">
+                <Mail size={16} className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                <input
+                  required
+                  type="email"
+                  autoComplete="email"
+                  value={form.email}
+                  onChange={(event) => update('email', event.target.value)}
+                  placeholder={signupType === 'MANAGER' && mode === 'signup' ? 'manager@northstar.edu' : 'you@northstar.edu'}
+                  className="h-11 w-full rounded-xl border border-slate-200 bg-[#fbfdfc] pl-10 pr-3 text-sm text-slate-800 outline-none transition-colors focus:border-[#0f8b64] focus:ring-2 focus:ring-emerald-500/15"
+                />
+              </div>
+            </label>
+            {mode === 'signup' && step === 'form' && (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <label className="block text-[13px] font-semibold text-slate-700">
+                  Job role / Designation <span className="text-rose-500">*</span>
+                  <input
+                    data-testid="input-signup-job-role"
+                    required
+                    value={form.jobRole}
+                    onChange={(event) => update('jobRole', event.target.value)}
+                    placeholder={signupType === 'MANAGER' ? 'e.g. Operations Manager' : 'e.g. Software Developer'}
+                    className="mt-1.5 h-10 w-full rounded-xl border border-slate-200 bg-[#fbfdfc] px-3 text-sm text-slate-800 outline-none focus:border-[#0f8b64] focus:ring-2 focus:ring-emerald-500/15"
+                  />
+                </label>
+                <label className="block text-[13px] font-semibold text-slate-700">
+                  Age <span className="text-rose-500">*</span>
+                  <input
+                    data-testid="input-signup-age"
+                    required
+                    type="number"
+                    min={18}
+                    max={99}
+                    value={form.age}
+                    onChange={(event) => update('age', event.target.value)}
+                    placeholder="18 - 99"
+                    className="mt-1.5 h-10 w-full rounded-xl border border-slate-200 bg-[#fbfdfc] px-3 text-sm text-slate-800 outline-none focus:border-[#0f8b64] focus:ring-2 focus:ring-emerald-500/15"
+                  />
+                </label>
+              </div>
+            )}
+            {mode === 'signup' && step === 'form' && (
+              <label className="block text-[13px] font-semibold text-slate-700">
+                Phone number <span className="text-rose-500">*</span>
+                <input
+                  data-testid="input-signup-mobile"
+                  required
+                  type="tel"
+                  autoComplete="tel"
+                  value={form.mobileNumber}
+                  onChange={(event) => update('mobileNumber', event.target.value)}
+                  placeholder="e.g. +1 (555) 234-5678"
+                  className="mt-1.5 h-10 w-full rounded-xl border border-slate-200 bg-[#fbfdfc] px-3 text-sm text-slate-800 outline-none focus:border-[#0f8b64] focus:ring-2 focus:ring-emerald-500/15"
+                />
+              </label>
+            )}
+            {mode === 'signup' && step === 'form' && (
+              <div>
+                <span className="block text-[13px] font-semibold text-slate-700 mb-1.5">Gender <span className="text-rose-500">*</span></span>
+                <div className="grid grid-cols-2 gap-3">
+                  <label className={cx(
+                    'flex items-center gap-2.5 rounded-xl border p-2.5 cursor-pointer text-sm font-medium transition-all',
+                    form.gender === 'Male' ? 'border-[#0f8b64] bg-emerald-50/70 text-[#0b6f4f]' : 'border-slate-200 bg-[#fbfdfc] text-slate-600 hover:text-slate-900'
+                  )}>
+                    <input
+                      type="radio"
+                      name="gender"
+                      value="Male"
+                      checked={form.gender === 'Male'}
+                      onChange={() => update('gender', 'Male')}
+                      className="accent-[#0f8b64]"
+                    />
+                    Male
+                  </label>
+                  <label className={cx(
+                    'flex items-center gap-2.5 rounded-xl border p-2.5 cursor-pointer text-sm font-medium transition-all',
+                    form.gender === 'Female' ? 'border-[#0f8b64] bg-emerald-50/70 text-[#0b6f4f]' : 'border-slate-200 bg-[#fbfdfc] text-slate-600 hover:text-slate-900'
+                  )}>
+                    <input
+                      type="radio"
+                      name="gender"
+                      value="Female"
+                      checked={form.gender === 'Female'}
+                      onChange={() => update('gender', 'Female')}
+                      className="accent-[#0f8b64]"
+                    />
+                    Female
+                  </label>
+                </div>
+              </div>
+            )}
+            {mode === 'signup' && step === 'form' ? (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <label className="block text-[13px] font-semibold text-slate-700">
+                  Password <span className="text-rose-500">*</span>
+                  <input
+                    data-testid="input-signup-password"
+                    required
+                    type="password"
+                    autoComplete="new-password"
+                    minLength={8}
+                    value={form.password}
+                    onChange={(event) => update('password', event.target.value)}
+                    placeholder="Min 8 characters"
+                    className="mt-1.5 h-10 w-full rounded-xl border border-slate-200 bg-[#fbfdfc] px-3 text-sm text-slate-800 outline-none focus:border-[#0f8b64] focus:ring-2 focus:ring-emerald-500/15"
+                  />
+                </label>
+                <label className="block text-[13px] font-semibold text-slate-700">
+                  Confirm password <span className="text-rose-500">*</span>
+                  <input
+                    data-testid="input-signup-confirm-password"
+                    required
+                    type="password"
+                    autoComplete="new-password"
+                    minLength={8}
+                    value={form.confirmPassword}
+                    onChange={(event) => update('confirmPassword', event.target.value)}
+                    placeholder="Re-enter password"
+                    className="mt-1.5 h-10 w-full rounded-xl border border-slate-200 bg-[#fbfdfc] px-3 text-sm text-slate-800 outline-none focus:border-[#0f8b64] focus:ring-2 focus:ring-emerald-500/15"
+                  />
+                </label>
+              </div>
+            ) : (
+              (mode === 'login' || (mode === 'reset' && step === 'otp')) && (
+                <label className="block text-[13px] font-semibold text-slate-700">
+                  {mode === 'reset' ? 'New password' : 'Password'}
+                  <div className="relative mt-1.5">
+                    <Lock size={16} className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
+                    <input
+                      required
+                      type={showPassword ? 'text' : 'password'}
+                      autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
+                      minLength={mode !== 'login' ? 8 : undefined}
+                      value={form.password}
+                      onChange={(event) => update('password', event.target.value)}
+                      placeholder="At least 8 characters"
+                      className="h-11 w-full rounded-xl border border-slate-200 bg-[#fbfdfc] pl-10 pr-10 text-sm text-slate-800 outline-none transition-colors focus:border-[#0f8b64] focus:ring-2 focus:ring-emerald-500/15"
+                    />
+                    <button
+                      type="button"
+                      aria-label={showPassword ? 'Hide password' : 'Show password'}
+                      onClick={() => setShowPassword((prev) => !prev)}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                    >
+                      {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                    </button>
+                  </div>
+                </label>
+              )
+            )}
+            {mode === 'reset' && step === 'otp' && (
+              <label className="block text-[13px] font-semibold text-slate-700">
+                Confirm new password
+                <input
+                  required
+                  type={showPassword ? 'text' : 'password'}
+                  autoComplete="new-password"
+                  minLength={8}
+                  value={form.confirmPassword}
+                  onChange={(event) => update('confirmPassword', event.target.value)}
+                  className="mt-1.5 h-10 w-full rounded-xl border border-slate-200 bg-[#fbfdfc] px-3 text-sm text-slate-800 outline-none focus:border-[#0f8b64] focus:ring-2 focus:ring-emerald-500/15"
+                />
+              </label>
+            )}
+            {mode === 'signup' && step === 'form' && (
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="block text-[13px] font-semibold text-slate-700">Resume (PDF, DOC, DOCX - max 10MB) <span className="text-rose-500">*</span></span>
+                  {resume && (
+                    <span className="text-xs text-emerald-600 font-semibold flex items-center gap-1">
+                      <Check size={12} /> Ready
+                    </span>
+                  )}
+                </div>
+                {!resume ? (
+                  <label
+                    data-testid="dropzone-signup-resume"
+                    className="flex flex-col items-center justify-center rounded-xl border-2 border-dashed border-slate-200 hover:border-[#0f8b64] bg-[#fbfdfc] p-3.5 transition-colors cursor-pointer text-center group"
+                  >
+                    <UploadCloud size={24} className="text-slate-400 group-hover:text-[#0f8b64] transition-colors mb-1.5" />
+                    <span className="text-xs font-semibold text-slate-800">Click to upload your resume</span>
+                    <span className="text-[11px] text-slate-500 mt-0.5">Supports PDF or DOCX up to 10MB</span>
+                    <input
+                      data-testid="input-signup-resume-file"
+                      type="file"
+                      accept=".pdf,.doc,.docx,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                      className="hidden"
+                      onChange={handleResumeChange}
+                    />
+                  </label>
+                ) : (
+                  <div className="flex items-center justify-between rounded-xl border border-emerald-200 bg-emerald-50/70 p-2.5">
+                    <div className="flex items-center gap-2.5 overflow-hidden">
+                      <FileText size={18} className="text-emerald-700 shrink-0" />
+                      <div className="truncate">
+                        <p className="text-xs font-bold text-slate-800 truncate" data-testid="text-resume-filename">{resume.fileName}</p>
+                        <p className="text-[11px] text-slate-500">{(resume.fileSize / 1024).toFixed(1)} KB</p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      data-testid="button-remove-resume"
+                      onClick={() => setResume(null)}
+                      className="p-1 text-slate-400 hover:text-rose-600 transition-colors"
+                      title="Remove resume"
+                    >
+                      <X size={15} />
+                    </button>
+                  </div>
+                )}
+                {resumeError && <p className="text-xs text-rose-600 font-medium">{resumeError}</p>}
+              </div>
+            )}
+            {step === 'otp' && (
+              <label className="block text-[13px] font-semibold text-slate-700">
+                Verification code
+                <input
+                  required
+                  inputMode="numeric"
+                  pattern="[0-9]{6}"
+                  maxLength={6}
+                  value={form.otp}
+                  onChange={(event) => update('otp', event.target.value)}
+                  placeholder="6-digit code"
+                  className="mt-1.5 h-11 w-full rounded-xl border border-slate-200 bg-[#fbfdfc] px-3 text-sm text-slate-800 outline-none focus:border-[#0f8b64] focus:ring-2 focus:ring-emerald-500/15"
+                />
+              </label>
+            )}
+            <button
+              disabled={busy}
+              type="submit"
+              className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-full bg-gradient-to-r from-[#0b815b] to-[#23c483] px-5 text-sm font-semibold text-white shadow-[0_10px_24px_-6px_rgba(16,163,115,0.5)] transition-all hover:brightness-105 hover:-translate-y-0.5 disabled:opacity-50 disabled:cursor-not-allowed disabled:transform-none cursor-pointer"
+            >
+              {mode === 'login' && <LogIn size={16} />}
+              <span>{busy ? 'Please wait…' : mode === 'login' ? 'Sign In' : step === 'otp' ? 'Verify code' : mode === 'signup' ? 'Create account' : 'Send reset code'}</span>
+              <ArrowRight size={16} />
+            </button>
+            {message && (
+              <p role="alert" className={cx('text-xs font-semibold', message.includes('successfully') || message.includes('updated') ? 'text-emerald-700' : 'text-rose-700')}>
+                {message}
+              </p>
+            )}
+          </form>
+
+          {step === 'otp' && (
+            <button
+              type="button"
+              disabled={busy || cooldown > 0}
+              onClick={resend}
+              className="relative z-10 mt-4 w-full text-xs font-semibold text-[#0c7a56] disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              {cooldown > 0 ? `Resend verification code (${cooldown}s)` : 'Resend verification code'}
+            </button>
+          )}
+
+          <div className="relative z-10 mt-5 flex items-center justify-between text-xs font-semibold text-slate-600">
+            <button
+              type="button"
+              onClick={() => { setMode('signup'); setStep('form'); setMessage(''); setCooldown(0); setSignupType('EMPLOYEE'); ensureCsrf().catch(() => {}); }}
+              className="inline-flex items-center gap-1.5 hover:text-[#0c7a56] transition-colors cursor-pointer"
+            >
+              <UserPlus size={14} className="text-[#0f8b64]" /> Create account
+            </button>
+            <button
+              type="button"
+              onClick={() => { setMode('reset'); setStep('form'); setMessage(''); setCooldown(0); ensureCsrf(true).catch(() => {}); }}
+              className="inline-flex items-center gap-1.5 hover:text-[#0c7a56] transition-colors cursor-pointer"
+            >
+              <Lock size={13} className="text-slate-400" /> Forgot password?
+            </button>
           </div>
-        )}
-        {step === 'otp' && <label className="block text-sm font-medium">Verification code<input required inputMode="numeric" pattern="[0-9]{6}" maxLength={6} value={form.otp} onChange={(event) => update('otp', event.target.value)} placeholder="6-digit code" className="mt-1.5 h-10 w-full rounded-lg border border-input bg-card px-3 text-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/10" /></label>}
-        <button disabled={busy} type="submit" className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-lg bg-primary px-4 text-sm font-semibold text-primary-foreground shadow-sm transition-all hover:-translate-y-0.5 hover:shadow-md disabled:opacity-50 disabled:cursor-not-allowed disabled:transform-none">{busy ? 'Please wait…' : mode === 'login' ? 'Sign in' : step === 'otp' ? 'Verify code' : mode === 'signup' ? 'Create account' : 'Send reset code'} <ArrowRight size={16} /></button>
-        {message && <p role="alert" className={cx('text-xs font-semibold', message.includes('successfully') || message.includes('updated') ? 'text-emerald-700' : 'text-rose-700')}>{message}</p>}
-      </form>
-      {step === 'otp' && <button type="button" disabled={busy || cooldown > 0} onClick={resend} className="mt-4 w-full text-xs font-semibold text-primary disabled:opacity-50 disabled:cursor-not-allowed">{cooldown > 0 ? `Resend verification code (${cooldown}s)` : 'Resend verification code'}</button>}
-      <div className="mt-4 flex justify-between text-xs font-semibold text-primary"><button type="button" onClick={() => { setMode('signup'); setStep('form'); setMessage(''); setCooldown(0); setSignupType('EMPLOYEE'); ensureCsrf().catch(() => {}); }}>Create account</button><button type="button" onClick={() => { setMode('reset'); setStep('form'); setMessage(''); setCooldown(0); ensureCsrf(true).catch(() => {}); }}>Forgot password?</button></div>
-      {mode !== 'login' && <button type="button" onClick={() => { setMode('login'); setStep('form'); setMessage(''); setCooldown(0); ensureCsrf().catch(() => {}); }} className="mt-3 w-full text-xs text-muted-foreground hover:text-foreground">Back to sign in</button>}
-      <div className="mt-5 border-t border-border pt-5"><div className="flex items-start gap-3 text-xs leading-5 text-muted-foreground"><ShieldCheck size={16} className="mt-0.5 shrink-0 text-primary" /><span><strong className="font-semibold text-foreground">Secure authentication.</strong> Passwords and sessions are managed by the Spring Boot backend.</span></div></div>
-    </div></div>
-  </div></div>;
+
+          {mode === 'login' && (
+            <div className="relative z-10 mt-5">
+              <div className="flex items-center gap-3 text-xs text-slate-400">
+                <span className="h-px flex-1 bg-slate-200" />
+                <span>or continue with</span>
+                <span className="h-px flex-1 bg-slate-200" />
+              </div>
+              <div className="mt-3.5 flex items-center justify-center gap-3">
+                {[
+                  {
+                    name: 'Google',
+                    icon: (
+                      <svg viewBox="0 0 24 24" className="h-4 w-4" aria-hidden="true">
+                        <path fill="#EA4335" d="M12 10.2v3.9h5.4c-.2 1.2-1.4 3.6-5.4 3.6-3.2 0-5.9-2.7-5.9-6s2.7-6 5.9-6c1.9 0 3.1.8 3.8 1.5l2.6-2.5C16.7 3.1 14.6 2.2 12 2.2 6.6 2.2 2.2 6.6 2.2 12s4.4 9.8 9.8 9.8c5.7 0 9.4-4 9.4-9.6 0-.6-.1-1.1-.2-1.6H12z" />
+                        <path fill="#34A853" d="M3.3 7.3l3.2 2.3C7.4 7.5 9.5 6 12 6c1.9 0 3.1.8 3.8 1.5l2.6-2.5C16.7 3.1 14.6 2.2 12 2.2c-3.8 0-7.1 2.1-8.7 5.1z" />
+                        <path fill="#FBBC05" d="M12 21.8c2.6 0 4.8-.9 6.4-2.3l-3-2.5c-.8.6-1.9 1-3.4 1-2.6 0-4.8-1.7-5.6-4.1l-3.2 2.4c1.6 3.2 5 5.5 8.8 5.5z" />
+                        <path fill="#4285F4" d="M21.4 12.2c0-.6-.1-1.1-.2-1.6H12v3.9h5.4c-.3 1.3-1 2.4-2 3.1l3 2.5c1.8-1.6 3-4.1 3-7.9z" />
+                      </svg>
+                    ),
+                  },
+                  {
+                    name: 'Microsoft',
+                    icon: (
+                      <svg viewBox="0 0 24 24" className="h-4 w-4" aria-hidden="true">
+                        <rect x="2" y="2" width="9.2" height="9.2" fill="#F25022" />
+                        <rect x="12.8" y="2" width="9.2" height="9.2" fill="#7FBA00" />
+                        <rect x="2" y="12.8" width="9.2" height="9.2" fill="#00A4EF" />
+                        <rect x="12.8" y="12.8" width="9.2" height="9.2" fill="#FFB900" />
+                      </svg>
+                    ),
+                  },
+                  {
+                    name: 'Apple',
+                    icon: (
+                      <svg viewBox="0 0 24 24" className="h-4 w-4 fill-slate-900" aria-hidden="true">
+                        <path d="M16.37 12.87c-.02-2.11 1.72-3.13 1.8-3.18-.98-1.43-2.51-1.63-3.05-1.65-1.29-.13-2.53.77-3.19.77-.66 0-1.67-.75-2.75-.73-1.41.02-2.72.83-3.44 2.09-1.48 2.56-.38 6.35 1.05 8.43.7 1.01 1.53 2.15 2.63 2.11 1.06-.04 1.46-.68 2.74-.68 1.27 0 1.64.68 2.75.66 1.14-.02 1.86-1.02 2.55-2.04.81-1.18 1.14-2.32 1.16-2.38-.03-.01-2.23-.86-2.25-3.4zM14.28 6.66c.58-.71.97-1.69.86-2.66-.84.03-1.85.56-2.45 1.26-.53.62-1 1.62-.88 2.57.94.07 1.89-.47 2.47-1.17z" />
+                      </svg>
+                    ),
+                  },
+                ].map(({ name, icon }) => (
+                  <button
+                    key={name}
+                    type="button"
+                    aria-label={`Continue with ${name}`}
+                    onClick={() => setMessage(`${name} single sign-on is not enabled on this server. Please sign in with your Meridian email and password.`)}
+                    className="grid h-10 w-12 place-items-center rounded-xl border border-slate-200 bg-white shadow-2xs transition-colors hover:bg-slate-50 cursor-pointer"
+                  >
+                    {icon}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {mode !== 'login' && (
+            <button
+              type="button"
+              onClick={() => { setMode('login'); setStep('form'); setMessage(''); setCooldown(0); ensureCsrf().catch(() => {}); }}
+              className="relative z-10 mt-3 w-full text-xs text-slate-500 hover:text-slate-800 cursor-pointer"
+            >
+              Back to sign in
+            </button>
+          )}
+
+          <div className="relative z-10 mt-5 rounded-xl border border-[#c7efe0] bg-[#eefaf5] p-3.5">
+            <div className="flex items-start gap-2.5 text-xs leading-5 text-slate-600">
+              <ShieldCheck size={16} className="mt-0.5 shrink-0 text-[#0f855f]" />
+              <div>
+                <p className="font-semibold text-slate-800">Secure authentication.</p>
+                <p className="text-slate-600">Passwords and sessions are managed by the Spring Boot backend.</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
 }
 
 function ManagerAccessCard() {
