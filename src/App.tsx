@@ -7,8 +7,8 @@ import { TooltipProvider } from '@/components/ui/tooltip';
 import {
   Activity, AlertCircle, AlertTriangle, ArrowRight, BarChart3, Bell, Briefcase, CalendarCheck2,
   CalendarDays, Camera, Check, CheckCircle2, ChevronDown, CircleHelp, Clock3, Download,
-  ExternalLink, Eye, EyeOff, File, FileCheck, FilePlus, FileText, Filter, LayoutDashboard, ListFilter, Lock, LogIn, LogOut, Mail, Menu,
-  Paperclip, Pencil, Plus, Search, Send, Settings, ShieldCheck, Trash2, UploadCloud, UserCheck, UserCog, UserPlus, UserRound, Users,
+  ExternalLink, Eye, EyeOff, File, FileCheck, FilePlus, FileText, Filter, Heart, Home, LayoutDashboard, ListFilter, Lock, LogIn, LogOut, Mail, Menu,
+  Paperclip, Pencil, Phone, Plane, Play, Plus, Search, Send, Settings, ShieldCheck, Trash2, UploadCloud, UserCheck, UserCog, UserPlus, UserRound, Users,
   X, XCircle
 } from 'lucide-react';
 import { Link, Route, Switch, Router as WouterRouter, useLocation } from 'wouter';
@@ -935,10 +935,15 @@ function UserAvatar({
     );
   }
 
+  const hasCustomBg = /\bbg-/.test(className);
+  const hasCustomText = /\btext-/.test(className);
+
   return (
     <div
       className={cx(
-        "grid place-items-center bg-primary/10 font-bold text-primary shrink-0 rounded-full",
+        "grid place-items-center font-bold shrink-0 rounded-full",
+        !hasCustomBg && "bg-primary/10",
+        !hasCustomText && "text-primary",
         textClassName,
         bordered && "border border-border/60",
         className
@@ -990,15 +995,21 @@ function StatCard({ label, value, detail, icon: Icon, accent = 'teal' }: { label
   return <div className="rounded-2xl border border-card-border bg-card p-5 shadow-sm transition-transform duration-200 hover:-translate-y-0.5"><div className="flex items-start justify-between"><div><p className="text-sm font-medium text-muted-foreground">{label}</p><p className="mt-2 text-3xl font-bold tracking-[-.04em]">{value}</p></div><div className={cx('rounded-xl p-2.5', colors[accent])}><Icon size={19} /></div></div><p className="mt-4 text-xs text-muted-foreground">{detail}</p></div>;
 }
 
-function LogoMark({ lightBackground = false, round = false }: { lightBackground?: boolean; round?: boolean } = {}) {
+function LogoMark({ lightBackground = false, round = false, titleCaseSubtitle = false }: { lightBackground?: boolean; round?: boolean; titleCaseSubtitle?: boolean } = {}) {
   return (
     <div className="flex items-center gap-3">
-      <div className={cx('grid h-10 w-10 place-items-center bg-[#189b6d] text-white shadow-md', round ? 'rounded-full ring-4 ring-emerald-400/20' : 'rounded-xl bg-primary text-primary-foreground')}>
-        <Clock3 size={21} strokeWidth={2.5} />
+      <div className={cx('grid h-11 w-11 place-items-center bg-[#0d8b5d] text-white shadow-[0_6px_18px_-4px_rgba(13,139,93,0.65)]', round ? 'rounded-full' : 'rounded-xl bg-primary text-primary-foreground')}>
+        <Clock3 size={22} strokeWidth={2.3} />
       </div>
       <div>
-        <p className={cx('text-[16px] font-bold leading-none tracking-tight', lightBackground ? 'text-slate-900' : 'text-white')}>Meridian</p>
-        <p className={cx('mt-1 text-[10px] font-semibold uppercase tracking-[.18em]', lightBackground ? 'text-slate-500' : 'text-slate-300/80')}>People operations</p>
+        <p className={cx('text-[19px] font-bold leading-none tracking-tight', lightBackground ? 'text-slate-900' : 'text-white')}>Meridian</p>
+        <p className={cx(
+          'mt-1 text-[11.5px] font-normal',
+          titleCaseSubtitle ? 'tracking-normal' : 'text-[10px] font-semibold uppercase tracking-[.18em]',
+          lightBackground ? 'text-slate-500' : 'text-[#a8cfc2]'
+        )}>
+          {titleCaseSubtitle ? 'People Operations' : 'People operations'}
+        </p>
       </div>
     </div>
   );
@@ -1008,12 +1019,13 @@ function Shell({ role, setRole, onSignOut, currentUser, children }: { role: Role
   const [location, setLocation] = useLocation();
   const [menuOpen, setMenuOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
   const userMenuRef = useRef<HTMLDivElement>(null);
 
   const employeeNav = [
-    { href: '/employee/dashboard', label: 'Overview', icon: LayoutDashboard },
-    { href: '/employee/attendance', label: 'My attendance', icon: CalendarCheck2 },
-    { href: '/employee/leave', label: 'Leave', icon: FileText },
+    { href: '/employee/dashboard', label: 'Overview', icon: Home },
+    { href: '/employee/attendance', label: 'My Attendance', icon: CalendarCheck2 },
+    { href: '/employee/leave', label: 'Leave', icon: Plane },
     { href: '/employee/profile', label: 'Profile', icon: UserRound }
   ];
   const hrNav = [
@@ -1067,62 +1079,193 @@ function Shell({ role, setRole, onSignOut, currentUser, children }: { role: Role
     ? (currentUser?.jobRole || 'Manager')
     : (currentUser?.jobRole || 'Employee');
 
-  return <div className="grain min-h-[100dvh] bg-background">
-    <aside className={cx('fixed inset-y-0 left-0 z-40 flex w-[252px] flex-col bg-sidebar px-4 py-5 transition-transform duration-300 lg:translate-x-0', menuOpen ? 'translate-x-0' : '-translate-x-full')}>
-      <LogoMark />
+  const handleHeaderSearch = (event: FormEvent) => {
+    event.preventDefault();
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return;
+    const allTargets = [...nav, { href: '/employee/profile', label: 'My Profile' }, { href: '/settings', label: 'Settings' }];
+    const match = allTargets.find((item) => item.label.toLowerCase().includes(q));
+    if (match) {
+      navigate(match.href);
+      setSearchQuery('');
+    }
+  };
+
+  return <div className="min-h-[100dvh] bg-[#f4f8f7]">
+    <aside
+      className={cx('fixed inset-y-0 left-0 z-40 flex w-[252px] flex-col overflow-x-hidden overflow-y-auto bg-[#052d21] px-4 py-5 text-white transition-transform duration-300 lg:translate-x-0', menuOpen ? 'translate-x-0' : '-translate-x-full')}
+      style={{
+        backgroundImage:
+          'radial-gradient(circle at 22% 8%, rgba(20, 128, 89, 0.34), transparent 44%), linear-gradient(180deg, #063527 0%, #052c20 55%, #04241a 100%)',
+      }}
+    >
+      <svg aria-hidden="true" viewBox="0 0 260 440" preserveAspectRatio="none" className="pointer-events-none absolute inset-x-0 bottom-0 h-[420px] w-full">
+        <defs>
+          <linearGradient id="sidebarWaveA" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stopColor="#198c63" stopOpacity="0.34" />
+            <stop offset="55%" stopColor="#0f6446" stopOpacity="0.18" />
+            <stop offset="100%" stopColor="#073b2a" stopOpacity="0" />
+          </linearGradient>
+          <linearGradient id="sidebarWaveB" x1="0%" y1="30%" x2="100%" y2="100%">
+            <stop offset="0%" stopColor="#20a072" stopOpacity="0.28" />
+            <stop offset="65%" stopColor="#0e5b40" stopOpacity="0.16" />
+            <stop offset="100%" stopColor="#052d20" stopOpacity="0" />
+          </linearGradient>
+        </defs>
+        <path d="M0 110 C 85 165, 165 65, 260 135 L 260 440 L 0 440 Z" fill="url(#sidebarWaveA)" />
+        <path d="M0 240 C 75 180, 180 285, 260 215 L 260 440 L 0 440 Z" fill="url(#sidebarWaveB)" />
+        <path d="M0 325 C 95 275, 175 365, 260 315 L 260 440 L 0 440 Z" fill="url(#sidebarWaveA)" />
+      </svg>
+      <div className="relative z-10 flex flex-1 flex-col">
+      <LogoMark round titleCaseSubtitle />
       <div
-        className="mt-9 flex items-center gap-2.5 rounded-xl border border-sidebar-border bg-sidebar-accent px-3 py-2.5 cursor-pointer hover:border-sidebar-primary/40 transition-colors"
+        className="mt-6 flex items-center gap-3 rounded-2xl border border-[#247257]/65 bg-gradient-to-r from-[#0a4130]/95 to-[#0d4d39]/85 px-3 py-2.5 cursor-pointer hover:brightness-110 transition-all shadow-[inset_0_1px_0_rgba(255,255,255,0.06)]"
         onClick={() => navigate('/employee/profile')}
         title="View profile"
       >
         <UserAvatar
           user={{ email: userIdentifier, name: displayName }}
-          className="h-8 w-8 ring-1 ring-emerald-500/40"
+          className="h-9 w-9 bg-[#0c7f56] text-white ring-1 ring-[#35c991]/55"
         />
         <div className="min-w-0">
-          <p className="truncate text-xs font-semibold text-sidebar-foreground">{displayName}</p>
-          <p className="text-[10px] text-slate-400">{roleTitle}</p>
+          <p className="truncate text-[13px] font-semibold leading-tight text-white">{displayName}</p>
+          <p className="mt-0.5 truncate text-[11px] leading-tight text-[#9ac6b7]">{roleTitle}</p>
         </div>
-        <ChevronDown size={15} className="ml-auto text-slate-400" />
+        <ChevronDown size={15} className="ml-auto shrink-0 text-[#a8d1c2]" />
       </div>
-      <div className="mono mb-3 mt-8 px-3 text-[10px] font-bold uppercase tracking-[.18em] text-slate-500">{role === 'hr' ? 'Workspace' : role === 'manager' ? 'Manager workspace' : 'My workspace'}</div>
-      <nav className="space-y-1">{nav.map(({ href, label, icon: Icon }) => <Link key={href} href={href} data-testid={`link-${label.toLowerCase().replaceAll(' ', '-')}`} className={cx('group flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-colors', active(href) ? 'bg-sidebar-primary text-sidebar-primary-foreground shadow-sm' : 'text-slate-400 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground')}><Icon size={18} /><span>{label}</span>{label === 'Leave requests' && <span className="ml-auto rounded-full bg-amber-400 px-1.5 py-0.5 text-[10px] font-bold text-amber-950">1</span>}</Link>)}</nav>
-      <div className="mono mb-3 mt-8 px-3 text-[10px] font-bold uppercase tracking-[.18em] text-slate-500">Account</div>
-      <nav className="space-y-1">
-        <Link href="/employee/profile" data-testid="link-my-profile" className={cx('flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-colors', active('/employee/profile') ? 'bg-sidebar-primary text-sidebar-primary-foreground' : 'text-slate-400 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground')}><UserRound size={18} /><span>My profile</span></Link>
-        <Link href="/settings" data-testid="link-settings" className={cx('flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium transition-colors', active('/settings') ? 'bg-sidebar-primary text-sidebar-primary-foreground' : 'text-slate-400 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground')}><Settings size={18} /><span>Settings</span></Link>
+      <nav className="mt-6 space-y-1.5">
+        {nav.map(({ href, label, icon: Icon }) => {
+          const isCurrent = active(href);
+          return (
+            <Link
+              key={href}
+              href={href}
+              data-testid={`link-${label.toLowerCase().replaceAll(' ', '-')}`}
+              className={cx(
+                'group flex items-center gap-3.5 rounded-[14px] px-3.5 py-2.5 text-[13.5px] font-medium transition-all',
+                isCurrent
+                  ? 'bg-gradient-to-r from-[#1cb07a] via-[#138f62] to-[#0d6e4b] text-white shadow-[inset_3px_0_0_#92fcd0,inset_10px_0_18px_-8px_rgba(146,252,208,0.55),0_8px_18px_-6px_rgba(11,110,74,0.6)]'
+                  : 'text-[#e3f2ec]/90 hover:bg-white/[0.07] hover:text-white'
+              )}
+            >
+              <Icon size={18} className={cx(isCurrent && label === 'Overview' && 'fill-white')} />
+              <span>{label}</span>
+              {label === 'Leave requests' && (
+                <span className="ml-auto rounded-full bg-amber-400 px-1.5 py-0.5 text-[10px] font-bold text-amber-950">1</span>
+              )}
+            </Link>
+          );
+        })}
       </nav>
-      <div className="mt-auto rounded-2xl border border-sidebar-border bg-sidebar-accent/70 p-3.5"><div className="flex items-center gap-2 text-xs font-semibold text-sidebar-foreground"><ShieldCheck size={15} className="text-sidebar-primary" /> Local demo mode</div><p className="mt-2 text-[11px] leading-relaxed text-slate-400">Data stays in this browser. No production authentication is connected.</p></div>
-      <button data-testid="button-sign-out" onClick={() => { onSignOut(); navigate('/'); }} className="mt-3 flex items-center gap-3 rounded-xl px-3 py-2.5 text-sm font-medium text-slate-400 transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground"><LogOut size={18} /> Sign out</button>
+      <div className="mb-2 mt-7 px-3 text-[10.5px] font-semibold uppercase tracking-[.14em] text-[#8cb5a6]">Account</div>
+      <nav className="space-y-1">
+        <Link
+          href="/employee/profile"
+          data-testid="link-my-profile"
+          className={cx(
+            'flex items-center gap-3.5 rounded-[14px] px-3.5 py-2.5 text-[13.5px] font-medium transition-all',
+            active('/employee/profile')
+              ? 'bg-gradient-to-r from-[#1cb07a] via-[#138f62] to-[#0d6e4b] text-white shadow-[inset_3px_0_0_#92fcd0,inset_10px_0_18px_-8px_rgba(146,252,208,0.55),0_8px_18px_-6px_rgba(11,110,74,0.6)]'
+              : 'text-[#e3f2ec]/90 hover:bg-white/[0.07] hover:text-white'
+          )}
+        >
+          <UserRound size={18} />
+          <span>My Profile</span>
+        </Link>
+        <Link
+          href="/settings"
+          data-testid="link-settings"
+          className={cx(
+            'flex items-center gap-3.5 rounded-[14px] px-3.5 py-2.5 text-[13.5px] font-medium transition-all',
+            active('/settings')
+              ? 'bg-gradient-to-r from-[#1cb07a] via-[#138f62] to-[#0d6e4b] text-white shadow-[inset_3px_0_0_#92fcd0,inset_10px_0_18px_-8px_rgba(146,252,208,0.55),0_8px_18px_-6px_rgba(11,110,74,0.6)]'
+              : 'text-[#e3f2ec]/90 hover:bg-white/[0.07] hover:text-white'
+          )}
+        >
+          <Settings size={18} />
+          <span>Settings</span>
+        </Link>
+      </nav>
+
+      <div className="relative mt-auto pt-7">
+        <div className="relative rounded-[18px] border border-[#2d926d]/45 bg-gradient-to-br from-[#137453]/90 via-[#0d583f]/90 to-[#09422f]/95 p-4 shadow-[0_12px_28px_-12px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.12)]">
+          <svg aria-hidden="true" viewBox="0 0 64 64" className="pointer-events-none absolute -top-6 right-1 h-16 w-16 drop-shadow-[0_6px_12px_rgba(0,0,0,0.35)]">
+            <defs>
+              <linearGradient id="rocketBody" x1="0%" y1="0%" x2="100%" y2="100%">
+                <stop offset="0%" stopColor="#ffffff" />
+                <stop offset="65%" stopColor="#dbeafe" />
+                <stop offset="100%" stopColor="#94a3b8" />
+              </linearGradient>
+              <linearGradient id="rocketNose" x1="0%" y1="0%" x2="100%" y2="100%">
+                <stop offset="0%" stopColor="#67e8f9" />
+                <stop offset="100%" stopColor="#0284c7" />
+              </linearGradient>
+              <linearGradient id="rocketFlame" x1="100%" y1="0%" x2="0%" y2="100%">
+                <stop offset="0%" stopColor="#fde047" />
+                <stop offset="55%" stopColor="#fb923c" />
+                <stop offset="100%" stopColor="#ea580c" />
+              </linearGradient>
+            </defs>
+            <path d="M18 39 C11 43, 8 49, 7 55 C13 54, 19 51, 23 44 Z" fill="url(#rocketFlame)" />
+            <path d="M21 41 C16 44, 14 48, 13 51 C16 50, 20 48, 23 43 Z" fill="#fef08a" />
+            <path d="M22 25 L11 28 L16 36 Z" fill="#f97316" />
+            <path d="M39 42 L36 53 L28 48 Z" fill="#ea580c" />
+            <path d="M51 11 C40 12, 28 20, 20 33 L31 44 C44 36, 52 24, 51 11 Z" fill="url(#rocketBody)" />
+            <path d="M51 11 C45 11.5, 40 13.5, 36 17 L47 28 C50.5 24, 52.5 18, 51 11 Z" fill="url(#rocketNose)" />
+            <circle cx="35" cy="29" r="5.2" fill="#0f4c64" stroke="#cbd5e1" strokeWidth="1.5" />
+            <circle cx="35" cy="29" r="3.2" fill="#38bdf8" />
+            <circle cx="33.8" cy="27.8" r="1.1" fill="#e0f2fe" />
+            <path d="M19 35 L29 45 L26 48 L16 38 Z" fill="#475569" />
+          </svg>
+          <p className="pr-8 text-[13px] font-bold leading-snug text-white">Grow Your Career</p>
+          <p className="mt-1 text-[11px] leading-snug text-[#bce0d3]">Learn. Share. Excel.</p>
+          <button
+            type="button"
+            onClick={() => navigate('/employee/profile')}
+            className="mt-3.5 inline-flex w-full items-center justify-center gap-1.5 rounded-full bg-[#b4f5d5] px-4 py-2 text-[12px] font-bold text-[#053b29] shadow-sm transition-colors hover:bg-[#c8f9e1] cursor-pointer"
+          >
+            Explore Skills <ArrowRight size={13} strokeWidth={2.5} />
+          </button>
+        </div>
+      </div>
+
+      <button
+        data-testid="button-sign-out"
+        onClick={() => { onSignOut(); navigate('/'); }}
+        className="mt-3.5 flex items-center gap-3.5 rounded-[14px] px-3.5 py-2.5 text-[13.5px] font-medium text-[#e3f2ec]/90 transition-colors hover:bg-white/[0.07] hover:text-white cursor-pointer"
+      >
+        <LogOut size={18} /> Sign out
+      </button>
+      </div>
     </aside>
     {menuOpen && <button aria-label="Close menu" data-testid="button-close-menu" onClick={() => setMenuOpen(false)} className="fixed inset-0 z-30 bg-slate-950/30 lg:hidden" />}
-    <div className="lg:pl-[252px]">
-      <header className="sticky top-0 z-20 flex h-[72px] items-center justify-between border-b border-border/80 bg-background/90 px-5 backdrop-blur-md md:px-8">
+    <div className="flex min-h-[100dvh] flex-col lg:pl-[252px]">
+      <header className="sticky top-0 z-20 flex h-[70px] items-center justify-between border-b border-slate-200/70 bg-white/95 px-5 backdrop-blur-md md:px-8">
         <button data-testid="button-open-menu" onClick={() => setMenuOpen(true)} className="rounded-lg p-2 text-muted-foreground hover:bg-muted lg:hidden"><Menu size={21} /></button>
-        <div className="hidden text-sm text-muted-foreground lg:block">
-          {role === 'hr'
-            ? location === '/hr/managers'
-              ? 'People operations / Managers'
-              : location === '/hr/employees'
-              ? 'People operations / Employees'
-              : location === '/hr/registrations'
-              ? 'People operations / Registrations'
-              : location === '/hr/access'
-              ? 'People operations / Access control'
-              : location === '/hr/leave-requests'
-              ? 'People operations / Leave requests'
-              : location === '/hr/attendance'
-              ? 'People operations / Attendance'
-              : location === '/hr/reports'
-              ? 'People operations / Reports'
-              : 'People operations / Overview'
-            : role === 'manager'
-            ? 'Manager workspace / Assigned employees'
-            : 'Employee workspace / Overview'}
-        </div>
+        <form onSubmit={handleHeaderSearch} className="hidden sm:flex items-center flex-1 max-w-md">
+          <div className="relative w-full">
+            <Search size={16} className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-slate-400" />
+            <input
+              type="search"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search anything..."
+              aria-label="Search navigation"
+              className="h-10 w-full rounded-full border border-slate-200/60 bg-[#eef3f7] pl-10 pr-4 text-sm text-slate-800 placeholder:text-slate-400 outline-none transition-colors focus:bg-white focus:ring-2 focus:ring-emerald-500/20"
+            />
+          </div>
+        </form>
         <div className="ml-auto flex items-center gap-3">
-          <div className="hidden items-center gap-2 rounded-full border border-border bg-card px-3 py-1.5 text-xs text-muted-foreground sm:flex"><span className="h-2 w-2 rounded-full bg-emerald-500" /> Backend session</div>
-          <button data-testid="button-notifications" onClick={() => window.alert('No new notifications in this local demo.')} className="relative rounded-lg p-2 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"><Bell size={19} /><span className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-accent" /></button>
+          <button
+            data-testid="button-notifications"
+            onClick={() => window.alert('No new notifications.')}
+            className="relative rounded-full p-2 text-slate-600 transition-colors hover:bg-slate-100 cursor-pointer"
+          >
+            <Bell size={19} />
+            <span className="absolute right-1 top-1 grid h-4 min-w-4 place-items-center rounded-full bg-rose-500 px-1 text-[9px] font-bold text-white">
+              2
+            </span>
+          </button>
 
           {/* Interactive Top-Right User Profile Avatar & Dropdown */}
           <div className="relative" ref={userMenuRef}>
@@ -1132,17 +1275,12 @@ function Shell({ role, setRole, onSignOut, currentUser, children }: { role: Role
               onClick={() => setUserMenuOpen((prev) => !prev)}
               aria-expanded={userMenuOpen}
               aria-haspopup="true"
-              className="flex items-center gap-2.5 rounded-full p-1 pl-1.5 pr-2.5 transition-colors hover:bg-muted focus:outline-none focus:ring-2 focus:ring-primary/20 cursor-pointer"
+              className="flex items-center gap-2 rounded-full p-1 transition-colors hover:bg-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 cursor-pointer"
             >
               <UserAvatar
                 user={{ email: userIdentifier, name: displayName }}
-                className="h-9 w-9 rounded-full ring-2 ring-primary/20 shadow-xs"
+                className="h-9 w-9 rounded-full ring-2 ring-emerald-500/20 shadow-xs"
               />
-              <div className="hidden text-left sm:block">
-                <p className="text-xs font-semibold leading-tight text-foreground">{displayName}</p>
-                <p className="text-[10px] leading-tight text-muted-foreground">{roleTitle}</p>
-              </div>
-              <ChevronDown size={14} className={cx('text-muted-foreground transition-transform duration-200', userMenuOpen && 'rotate-180')} />
             </button>
 
             {userMenuOpen && (
@@ -1256,7 +1394,17 @@ function Shell({ role, setRole, onSignOut, currentUser, children }: { role: Role
           </div>
         </div>
       </header>
-      <main className="mx-auto max-w-[1440px] p-5 md:p-8">{children}</main>
+      <main className="mx-auto w-full max-w-[1440px] flex-1 p-5 md:p-7">{children}</main>
+      <footer className="mt-auto border-t border-slate-200/70 bg-white/80 px-6 py-3 text-xs text-slate-500 flex flex-wrap items-center justify-between gap-2">
+        <span className="inline-flex items-center gap-1.5">
+          <strong className="font-semibold text-slate-700">Meridian HR</strong>
+          <Heart size={12} className="fill-rose-400 text-rose-400" />
+          <span>Empowering People, Building Tomorrow</span>
+        </span>
+        <span className="inline-flex items-center gap-1.5 font-medium text-emerald-700">
+          <span className="h-2 w-2 rounded-full bg-emerald-500" /> Online
+        </span>
+      </footer>
     </div>
   </div>;
 }
@@ -2210,9 +2358,11 @@ function ManagerAccessCard() {
 function EmployeeResumeCard({
   currentUser,
   onResumeUpdated,
+  compact = false,
 }: {
   currentUser?: AuthUser | null;
   onResumeUpdated?: (fileName: string) => void;
+  compact?: boolean;
 }) {
   const [resumeName, setResumeName] = useState<string | null>(currentUser?.resumeFileName || null);
   const [viewingResume, setViewingResume] = useState<LeaveAttachment | null>(null);
@@ -2291,6 +2441,66 @@ function EmployeeResumeCard({
       setBusyAction(null);
     }
   };
+
+  if (compact) {
+    return (
+      <div className="rounded-2xl border border-slate-100 bg-white p-4 shadow-sm" data-testid="card-employee-resume">
+        <input
+          ref={fileRef}
+          type="file"
+          accept=".pdf,.doc,.docx,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+          className="hidden"
+          data-testid="input-dashboard-upload-resume"
+          onChange={handleUpload}
+        />
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="relative grid h-11 w-10 shrink-0 place-items-center rounded-lg border border-rose-200 bg-rose-50/70">
+              <FileText size={20} className="text-rose-500" />
+              <span className="absolute -bottom-1 rounded bg-rose-600 px-1 py-[1px] text-[8px] font-bold tracking-wider text-white">
+                PDF
+              </span>
+            </div>
+            <div className="min-w-0">
+              <p className="text-sm font-bold text-slate-900 leading-tight">Resume</p>
+              <p className="text-xs text-slate-500 truncate mt-0.5" title={resumeName || undefined} data-testid="text-dashboard-resume-name">
+                {resumeName ? 'Your latest resume is available.' : 'No resume uploaded yet.'}
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            {resumeName ? (
+              <button
+                type="button"
+                disabled={busyAction !== null}
+                data-testid="button-dashboard-view-resume"
+                onClick={handleView}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 shadow-2xs transition-colors cursor-pointer disabled:opacity-50"
+              >
+                <Download size={13} /> {busyAction === 'view' ? 'Opening…' : 'View / Download'}
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={busyAction !== null}
+                data-testid="button-dashboard-upload-resume"
+                onClick={() => fileRef.current?.click()}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 px-3 py-1.5 text-xs font-semibold text-emerald-700 transition-colors cursor-pointer disabled:opacity-50"
+              >
+                <UploadCloud size={13} /> {busyAction === 'upload' ? 'Uploading…' : 'Upload Resume'}
+              </button>
+            )}
+          </div>
+        </div>
+        {feedback && (
+          <p className={cx('mt-2 text-xs font-semibold', feedback.type === 'success' ? 'text-emerald-700' : 'text-rose-600')}>
+            {feedback.text}
+          </p>
+        )}
+        <DocumentViewerModal doc={viewingResume} onClose={() => setViewingResume(null)} />
+      </div>
+    );
+  }
 
   return (
     <div className="rounded-2xl border border-card-border bg-card p-5 shadow-sm" data-testid="card-employee-resume">
@@ -2459,145 +2669,347 @@ function EmployeeDashboard({
   }, 0);
   const annualAllowance = 25;
   const leaveBalance = Math.max(0, annualAllowance - approvedDays);
-  const percentAllowance = Math.min(100, Math.round((leaveBalance / annualAllowance) * 100));
+  const completedChecks = [
+    displayFirstName !== '—',
+    displayLastName !== '—',
+    Boolean(currentUser?.email || employee.email),
+    Boolean(displayJobRole && displayJobRole !== '—'),
+    Boolean(displayPhone && displayPhone !== '—'),
+    Boolean(rawGender),
+    displayAge !== null,
+    Boolean(details?.resumeFileName || currentUser?.resumeFileName),
+  ];
+  const profilePercent = Math.round((completedChecks.filter(Boolean).length / completedChecks.length) * 100);
+  const todayDateObj = new Date(`${today}T00:00:00`);
+  const monthLabel = isNaN(todayDateObj.getTime()) ? 'Dec' : todayDateObj.toLocaleDateString('en-US', { month: 'short' });
+  const dayLabel = isNaN(todayDateObj.getTime()) ? '16' : String(todayDateObj.getDate());
+  const weekdayLabel = isNaN(todayDateObj.getTime()) ? 'Tue' : todayDateObj.toLocaleDateString('en-US', { weekday: 'short' });
+  const userProfileLocal = loadUserProfile(currentUser?.email || employee.email);
+  const recentEmployeeLeaves = leaves.filter((item) => item.employeeId === employee.id).slice(0, 2);
+  const pastAttendance = attendance.filter((item) => item.employeeId === employee.id && item.workDate !== today).slice(0, 2);
 
   return (
-    <div className="page-enter">
-      <SectionTitle
-        eyebrow={formatDate(today)}
-        title={`Good morning, ${displayFirstName !== '—' ? displayFirstName : employee.name.split(' ')[0]}.`}
-        detail={`${displayJobRole} · Here is your workday at a glance.`}
-        action={
-          <Badge tone="info">
-            <ShieldCheck size={12} /> {displayJobRole} ({effectiveEmpId})
-          </Badge>
-        }
-      />
-      <div className="grid gap-4 md:grid-cols-3">
-        <div className="rounded-2xl bg-primary p-5 text-primary-foreground shadow-md md:col-span-2">
-          <div className="flex items-start justify-between">
-            <div>
-              <p className="text-sm font-medium text-primary-foreground/70">Today’s attendance</p>
-              <p className="mt-3 text-4xl font-bold tracking-[-.05em]">{todayRecord?.checkIn || 'Not started'}</p>
-              <p className="mt-1 text-sm text-primary-foreground/70">
-                {todayRecord?.checkIn ? 'Check-in recorded · On schedule' : 'Your workday is waiting for you'}
-              </p>
+    <div className="page-enter space-y-5">
+      {/* Mint Hero Greeting Banner */}
+      <div className="relative overflow-hidden rounded-3xl border border-emerald-200/70 bg-gradient-to-r from-[#e6faef] via-[#daf6e8] to-[#bcebd5] px-5 py-5 shadow-[0_8px_28px_-12px_rgba(16,80,60,0.12)] sm:px-7 sm:py-6">
+        <img
+          src="/dashboard-hero-worker.jpg"
+          alt="Workday illustration"
+          className="pointer-events-none hidden sm:block absolute right-0 -bottom-[8%] h-[126%] w-auto max-w-none object-contain object-right-bottom"
+          style={{
+            WebkitMaskImage: 'linear-gradient(90deg, transparent 0%, rgba(0,0,0,0.55) 28%, rgba(0,0,0,1) 46%)',
+            maskImage: 'linear-gradient(90deg, transparent 0%, rgba(0,0,0,0.55) 28%, rgba(0,0,0,1) 46%)',
+          }}
+        />
+        <div className="relative z-10 flex flex-wrap items-center gap-4 sm:gap-5 max-w-2xl">
+          <div className="flex h-[84px] min-w-[74px] flex-col items-center justify-center rounded-2xl border border-emerald-100/90 bg-white/95 px-4 py-2.5 shadow-sm">
+            <span className="text-xs font-semibold text-[#139b6c]">{monthLabel}</span>
+            <span className="text-3xl font-bold leading-none text-[#0b252c] my-0.5">{dayLabel}</span>
+            <span className="text-[11px] font-medium text-slate-500">{weekdayLabel}</span>
+          </div>
+          <div className="min-w-0 flex-1">
+            <h1 className="text-2xl font-bold tracking-tight text-[#081c24] sm:text-[28px]">
+              Good morning, {displayFirstName !== '—' ? displayFirstName : employee.name.split(' ')[0]}! <span aria-hidden="true">👋</span>
+            </h1>
+            <p className="mt-0.5 text-sm text-[#35544d]">Here&apos;s what&apos;s happening with your work today.</p>
+            <div className="mt-3 inline-flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-[#c6f3dc] px-3 py-1 text-xs font-semibold text-[#0d5e42]">
+                <span className="h-2 w-2 rounded-full bg-[#0e8a5c]" /> Active Employee
+              </span>
+              <span aria-hidden="true" className="text-[#78b39a] text-xs">|</span>
+              <span
+                data-testid="text-dashboard-job-role"
+                className="inline-flex items-center rounded-full bg-[#c6f3dc]/85 px-3 py-1 text-xs font-medium text-[#0d5e42]"
+              >
+                {displayJobRole}
+              </span>
             </div>
-            <div className="rounded-xl bg-white/10 p-3"><Clock3 size={23} /></div>
           </div>
-          <div className="mt-7 flex flex-wrap items-center gap-3 border-t border-white/15 pt-4 text-sm">
-            <span className="flex items-center gap-2">
-              <span className="h-2 w-2 rounded-full bg-accent" />
-              {todayRecord?.checkOut ? `Checked out at ${todayRecord.checkOut}` : todayRecord?.checkIn ? 'Currently working' : 'Not checked in'}
-            </span>
-            <span className="text-primary-foreground/50">•</span>
-            <span className="text-primary-foreground/70">Expected: 8 hours</span>
-          </div>
-        </div>
-        <div className="rounded-2xl border border-card-border bg-card p-5 shadow-sm">
-          <p className="text-sm font-medium text-muted-foreground">Leave balance</p>
-          <p className="mt-3 text-4xl font-bold tracking-[-.05em]">
-            {leaveBalance} <span className="text-base font-medium text-muted-foreground">days</span>
-          </p>
-          <div className="mt-5 h-2 overflow-hidden rounded-full bg-muted">
-            <div className="h-full rounded-full bg-accent" style={{ width: `${percentAllowance}%` }} />
-          </div>
-          <p className="mt-2 text-xs text-muted-foreground">{annualAllowance} days annual allowance</p>
         </div>
       </div>
-      <div className="mt-8 grid gap-6 lg:grid-cols-[1.35fr_.85fr]">
-        <div className="rounded-2xl border border-card-border bg-card p-6 shadow-sm self-start">
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="text-sm font-medium text-muted-foreground">Today</p>
-              <h2 className="mt-1 text-2xl font-bold">{todayRecord?.checkIn ? 'Workday in progress' : 'Ready to begin?'}</h2>
-            </div>
-            <div className="grid h-11 w-11 place-items-center rounded-xl bg-primary/10 text-primary">
-              <Clock3 size={22} />
-            </div>
+
+      {/* Top 3 KPI Summary Cards */}
+      <div className="grid gap-5 md:grid-cols-3">
+        {/* Card 1: Today's Attendance */}
+        <div className="relative overflow-hidden rounded-[22px] border border-slate-100 bg-white p-5 shadow-[0_8px_24px_-12px_rgba(15,40,35,0.08)]">
+          <div aria-hidden="true" className="pointer-events-none -right-8 -bottom-8 absolute h-28 w-28 rounded-full bg-[#9de3c5]/70" />
+          <div aria-hidden="true" className="pointer-events-none right-3 top-4 absolute grid h-20 w-20 place-items-center rounded-full border-4 border-slate-100/90 text-slate-100">
+            <Clock3 size={48} />
           </div>
-          <div className="my-7 grid grid-cols-2 gap-3">
-            <div className="rounded-xl bg-muted/70 p-4">
-              <p className="text-xs text-muted-foreground">Check in</p>
-              <p className="mono mt-2 text-lg font-bold">{todayRecord?.checkIn || '—'}</p>
+          <div className="relative z-10 flex items-start gap-4">
+            <div className="grid h-14 w-14 shrink-0 place-items-center rounded-full bg-[#daf5e8]">
+              <div className="grid h-9 w-9 place-items-center rounded-xl bg-[#0e875c] text-white shadow-xs">
+                <CalendarCheck2 size={18} />
+              </div>
             </div>
-            <div className="rounded-xl bg-muted/70 p-4">
-              <p className="text-xs text-muted-foreground">Check out</p>
-              <p className="mono mt-2 text-lg font-bold">{todayRecord?.checkOut || '—'}</p>
-            </div>
-          </div>
-          <div className="flex gap-2">
-            <Button testId="button-check-in" onClick={checkIn} disabled={!employee.id || Boolean(todayRecord?.checkIn)}>
-              <Check size={16} /> Check in
-            </Button>
-            <Button
-              testId="button-check-out"
-              variant="secondary"
-              onClick={checkOut}
-              disabled={!employee.id || !todayRecord?.checkIn || Boolean(todayRecord?.checkOut)}
-            >
-              Check out
-            </Button>
-          </div>
-          {notice && (
-            <p className="mt-4 flex items-center gap-2 text-xs font-semibold text-emerald-700">
-              <CheckCircle2 size={15} /> {notice}
-            </p>
-          )}
-        </div>
-        <div className="space-y-6">
-          <div className="rounded-2xl border border-card-border bg-card p-5 shadow-sm" data-testid="card-employee-account-details">
-            <div className="flex items-center justify-between gap-2 mb-3">
-              <div className="flex items-center gap-2">
-                <div className="rounded-lg bg-primary/10 p-2 text-primary"><UserRound size={17} /></div>
-                <div>
-                  <h2 className="font-bold text-foreground">My account details</h2>
-                  <p className="text-[11px] text-muted-foreground">Registered role & personal profile</p>
-                </div>
+            <div className="min-w-0 flex-1">
+              <p className="text-xs font-semibold text-[#16373e]">Today&apos;s Attendance</p>
+              <p className="mt-1 text-xl font-bold tracking-tight text-[#081c24]">
+                {todayRecord?.checkOut
+                  ? `Checked Out`
+                  : todayRecord?.checkIn
+                  ? `Checked In · ${todayRecord.checkIn}`
+                  : 'Not Checked In'}
+              </p>
+              <p className="mt-0.5 text-xs text-slate-500">
+                {todayRecord?.checkOut
+                  ? `Worked ${todayRecord.workingHours} · ${todayRecord.status}`
+                  : todayRecord?.checkIn
+                  ? 'Workday in progress'
+                  : "Let's get started for today!"}
+              </p>
+              <div className="mt-3.5 flex flex-wrap items-center gap-2">
+                {!todayRecord?.checkIn ? (
+                  <button
+                    type="button"
+                    data-testid="button-check-in"
+                    disabled={!employee.id}
+                    onClick={checkIn}
+                    className="inline-flex items-center gap-1.5 rounded-full bg-gradient-to-r from-[#0a7a53] to-[#129b6b] px-4 py-1.5 text-xs font-semibold text-white shadow-sm transition-all hover:brightness-105 cursor-pointer disabled:opacity-50"
+                  >
+                    Check In <Play size={11} className="fill-current" />
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    data-testid="button-check-out"
+                    disabled={!employee.id || Boolean(todayRecord?.checkOut)}
+                    onClick={checkOut}
+                    className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-white px-4 py-1.5 text-xs font-semibold text-slate-700 shadow-2xs transition-colors hover:bg-slate-50 cursor-pointer disabled:opacity-50"
+                  >
+                    {todayRecord?.checkOut ? `Checked Out (${todayRecord.checkOut})` : 'Check Out'}
+                  </button>
+                )}
               </div>
-              <Link href="/employee/profile" className="text-xs font-semibold text-primary hover:underline">
-                Full profile
-              </Link>
-            </div>
-            <div className="grid grid-cols-2 gap-2.5 text-xs">
-              <div className="rounded-xl bg-muted/40 p-2.5">
-                <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">First name</p>
-                <p className="mt-0.5 font-semibold text-foreground truncate" data-testid="text-dashboard-first-name">{displayFirstName}</p>
-              </div>
-              <div className="rounded-xl bg-muted/40 p-2.5">
-                <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Last name</p>
-                <p className="mt-0.5 font-semibold text-foreground truncate" data-testid="text-dashboard-last-name">{displayLastName}</p>
-              </div>
-              <div className="rounded-xl bg-muted/40 p-2.5">
-                <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Job role</p>
-                <p className="mt-0.5 font-semibold text-foreground truncate" data-testid="text-dashboard-job-role">{displayJobRole}</p>
-              </div>
-              <div className="rounded-xl bg-muted/40 p-2.5">
-                <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Gender{displayAge !== null ? ' · Age' : ''}</p>
-                <p className="mt-0.5 font-semibold text-foreground truncate" data-testid="text-dashboard-gender">
-                  {displayGender}{displayAge !== null ? ` · ${displayAge} yrs` : ''}
+              {notice && (
+                <p className="mt-2 flex items-center gap-1 text-[11px] font-semibold text-emerald-700">
+                  <CheckCircle2 size={13} /> {notice}
                 </p>
-              </div>
-              <div className="col-span-2 rounded-xl bg-muted/40 p-2.5">
-                <p className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Phone number</p>
-                <p className="mt-0.5 font-semibold text-foreground truncate" data-testid="text-dashboard-phone">{displayPhone}</p>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Card 2: Leave Balance */}
+        <div className="relative overflow-hidden rounded-[22px] border border-slate-100 bg-white p-5 shadow-[0_8px_24px_-12px_rgba(15,40,35,0.08)]">
+          <CalendarDays aria-hidden="true" size={84} className="pointer-events-none absolute right-3 top-4 text-sky-100/90" />
+          <div className="relative z-10 flex items-start gap-4">
+            <div className="grid h-14 w-14 shrink-0 place-items-center rounded-full bg-[#e6f2fe] text-[#1c84e3]">
+              <Plane size={22} />
+            </div>
+            <div>
+              <p className="text-xs font-semibold text-slate-500">Leave Balance</p>
+              <p className="mt-1 text-3xl font-bold tracking-tight text-slate-900">
+                {leaveBalance} <span className="text-base font-medium text-slate-600">days</span>
+              </p>
+              <p className="mt-1 text-xs text-slate-500">{annualAllowance} days annual allowance</p>
+            </div>
+          </div>
+        </div>
+
+        {/* Card 3: Your Profile */}
+        <div className="relative overflow-hidden rounded-[22px] border border-slate-100 bg-white p-5 shadow-[0_8px_24px_-12px_rgba(15,40,35,0.08)]">
+          <div aria-hidden="true" className="pointer-events-none right-3 top-4 absolute grid h-20 w-20 place-items-center rounded-full bg-sky-50 text-sky-200/80">
+            <UserRound size={50} />
+          </div>
+          <div className="relative z-10 flex items-start gap-4">
+            <div className="grid h-14 w-14 shrink-0 place-items-center rounded-full bg-[#efeafd] text-[#6c3ce9]">
+              <Users size={22} />
+            </div>
+            <div className="min-w-0 flex-1">
+              <p className="text-xs font-semibold text-slate-500">Your Profile</p>
+              <p className="mt-1 text-3xl font-bold tracking-tight text-slate-900">{profilePercent}%</p>
+              <p className="mt-1 text-xs text-slate-500">
+                {profilePercent === 100 ? 'Profile Complete' : 'Profile completion'}
+              </p>
+              <div className="mt-3 flex items-center gap-2">
+                <div className="h-2 flex-1 overflow-hidden rounded-full bg-slate-100">
+                  <div
+                    className="h-full rounded-full bg-gradient-to-r from-[#0e8b62] to-[#23c483] transition-all"
+                    style={{ width: `${profilePercent}%` }}
+                  />
+                </div>
+                <span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-[#0e7a57] text-white shadow-xs">
+                  <Check size={13} strokeWidth={3} />
+                </span>
               </div>
             </div>
           </div>
-          <EmployeeResumeCard currentUser={currentUser} onResumeUpdated={onResumeUpdated} />
-          <ManagerAccessCard />
-          <div className="rounded-2xl border border-card-border bg-card p-5 shadow-sm">
-            <div className="flex items-center gap-2">
-              <div className="rounded-lg bg-amber-50 p-2 text-amber-700"><CircleHelp size={17} /></div>
-              <h2 className="font-bold">Need a hand?</h2>
+        </div>
+      </div>
+
+      {/* Bottom 2-Column Activity + Account Details/Resume */}
+      <div className="grid gap-5 lg:grid-cols-[1.15fr_.85fr]">
+        {/* Left: Your Activity */}
+        <div className="rounded-2xl border border-slate-100 bg-white p-5 sm:p-6 shadow-[0_8px_24px_-12px_rgba(15,40,35,0.08)]">
+          <div className="mb-5 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5">
+              <span className="grid h-8 w-8 place-items-center rounded-full bg-[#e4f6ee] text-[#118f62]">
+                <Activity size={17} />
+              </span>
+              <h2 className="text-base font-bold text-[#0f2830]">Your Activity</h2>
             </div>
-            <p className="mt-3 text-sm leading-6 text-muted-foreground">
-              Keep your attendance current and submit leave early so your manager has time to review it.
-            </p>
-            <Link href="/employee/attendance" data-testid="link-go-attendance" className="mt-5 inline-flex items-center gap-2 text-sm font-semibold text-primary">
-              Open attendance <ArrowRight size={15} />
+            <Link href="/employee/attendance" data-testid="link-go-attendance" className="inline-flex items-center gap-1 text-xs font-semibold text-[#118f62] hover:underline">
+              View All <ArrowRight size={13} />
             </Link>
           </div>
+
+          <div className="relative space-y-5 pl-5 before:absolute before:left-[5px] before:top-2 before:bottom-2 before:w-0.5 before:bg-[#bfe7d5]">
+            {/* Today's check-in row */}
+            <div className="relative flex items-center justify-between gap-3">
+              <span className="absolute -left-5 top-1/2 -translate-y-1/2 h-3 w-3 rounded-full border-[2.5px] border-[#118f62] bg-white" />
+              <div className="flex items-center gap-3 min-w-0">
+                <span className="w-20 shrink-0 text-xs font-medium text-slate-500">Today</span>
+                <div className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-[#e7f1ff] text-[#2267d6]">
+                  <Clock3 size={16} />
+                </div>
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold text-[#0f2830]">
+                    {todayRecord?.checkIn ? 'Attendance Recorded' : 'Check-in Pending'}
+                  </p>
+                  <p className="text-xs text-slate-500 truncate">
+                    {todayRecord?.checkOut
+                      ? `Checked in at ${todayRecord.checkIn} · Checked out at ${todayRecord.checkOut}`
+                      : todayRecord?.checkIn
+                      ? `Checked in at ${todayRecord.checkIn}`
+                      : "Please check in for today's work"}
+                  </p>
+                </div>
+              </div>
+              <span className="shrink-0 rounded-full bg-[#dff5eb] px-3 py-1 text-xs font-semibold text-[#0e7a57]">
+                {todayRecord?.checkIn || '9:00 AM'}
+              </span>
+            </div>
+
+            {/* Recent Attendance Rows */}
+            {pastAttendance.map((item) => (
+              <div key={item.workDate} className="relative flex items-center justify-between gap-3">
+                <span className="absolute -left-5 top-1/2 -translate-y-1/2 h-3 w-3 rounded-full border-[2.5px] border-[#118f62] bg-white" />
+                <div className="flex items-center gap-3 min-w-0">
+                  <span className="w-20 shrink-0 text-xs font-medium text-slate-500">{formatDate(item.workDate)}</span>
+                  <div className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-[#e8f0fe] text-[#2466d1]">
+                    <CalendarCheck2 size={16} />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold text-[#0f2830]">Attendance Recorded</p>
+                    <p className="text-xs text-slate-500 truncate">
+                      Checked in at {item.checkIn || '—'}{item.workingHours && item.workingHours !== '—' ? ` · ${item.workingHours}` : ''}
+                    </p>
+                  </div>
+                </div>
+                <span className="shrink-0 rounded-full bg-[#eef2f6] px-3 py-1 text-xs font-semibold text-slate-600">
+                  {item.checkIn || item.status}
+                </span>
+              </div>
+            ))}
+
+            {/* Recent Leave Requests */}
+            {recentEmployeeLeaves.length > 0 ? (
+              recentEmployeeLeaves.map((leave) => (
+                <div key={leave.id} className="relative flex items-center justify-between gap-3">
+                  <span className="absolute -left-5 top-1/2 -translate-y-1/2 h-3 w-3 rounded-full border-[2.5px] border-[#118f62] bg-white" />
+                  <div className="flex items-center gap-3 min-w-0">
+                    <span className="w-20 shrink-0 text-xs font-medium text-slate-500">{formatDate(leave.fromDate)}</span>
+                    <div className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-sky-50 text-sky-600">
+                      <Plane size={16} />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold text-slate-900">Leave Request</p>
+                      <p className="text-xs text-slate-500 truncate">
+                        {leave.leaveType} • {leave.status}
+                      </p>
+                    </div>
+                  </div>
+                  <Badge tone={statusTone(leave.status)}>{leave.status}</Badge>
+                </div>
+              ))
+            ) : (
+              <div className="relative flex items-center justify-between gap-3">
+                <span className="absolute -left-5 top-1/2 -translate-y-1/2 h-2.5 w-2.5 rounded-full bg-slate-300" />
+                <div className="flex items-center gap-3 min-w-0">
+                  <span className="w-20 shrink-0 text-xs font-medium text-slate-500">Leave</span>
+                  <div className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-sky-50 text-sky-600">
+                    <Plane size={16} />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold text-slate-900">Leave Balance Ready</p>
+                    <p className="text-xs text-slate-500 truncate">{leaveBalance} days available · Submit requests anytime</p>
+                  </div>
+                </div>
+                <Link href="/employee/leave" className="shrink-0 rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-200">
+                  Apply
+                </Link>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Right: My Account Details + Compact Resume */}
+        <div className="space-y-4">
+          <div className="rounded-2xl border border-slate-100 bg-white p-5 shadow-sm" data-testid="card-employee-account-details">
+            <div className="mb-4 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="grid h-7 w-7 place-items-center rounded-lg bg-emerald-50 text-[#139b6c]">
+                  <UserRound size={15} />
+                </span>
+                <h2 className="text-base font-bold text-slate-900">My Account Details</h2>
+              </div>
+              <Link
+                href="/employee/profile"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 shadow-2xs transition-colors"
+              >
+                <Pencil size={12} /> Edit Profile
+              </Link>
+            </div>
+
+            <div className="flex flex-col sm:flex-row items-center sm:items-start gap-4">
+              <div className="relative shrink-0">
+                {userProfileLocal.photo ? (
+                  <img
+                    src={userProfileLocal.photo}
+                    alt={employee.name}
+                    className="h-24 w-24 rounded-full object-cover ring-4 ring-[#d5f2e5] shadow-sm"
+                  />
+                ) : (
+                  <UserAvatar
+                    user={{ email: currentUser?.email || employee.email, name: employee.name, id: currentUser?.id, employeeId: effectiveEmpId }}
+                    className="h-24 w-24 ring-4 ring-[#d5f2e5] shadow-sm"
+                    textClassName="text-2xl"
+                  />
+                )}
+              </div>
+              <div className="min-w-0 flex-1 text-center sm:text-left">
+                <p className="text-lg font-bold text-slate-900 truncate">
+                  <span data-testid="text-dashboard-first-name">{displayFirstName}</span>{' '}
+                  <span data-testid="text-dashboard-last-name">{displayLastName !== '—' ? displayLastName : ''}</span>
+                </p>
+                <p className="text-xs font-medium text-slate-500">{displayJobRole}</p>
+                <div className="mt-1.5">
+                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 border border-emerald-200/70 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700">
+                    <CheckCircle2 size={11} /> Employee
+                  </span>
+                </div>
+                <div className="mt-3 space-y-1.5 text-xs text-slate-600">
+                  <p className="flex items-center justify-center sm:justify-start gap-2 truncate">
+                    <Mail size={13} className="text-slate-400 shrink-0" />
+                    <span className="truncate">{currentUser?.email || employee.email}</span>
+                  </p>
+                  <p className="flex items-center justify-center sm:justify-start gap-2 truncate">
+                    <Phone size={13} className="text-slate-400 shrink-0" />
+                    <span data-testid="text-dashboard-phone">{displayPhone}</span>
+                  </p>
+                  <p className="flex items-center justify-center sm:justify-start gap-2 truncate">
+                    <UserRound size={13} className="text-slate-400 shrink-0" />
+                    <span data-testid="text-dashboard-gender">
+                      {displayGender}{displayAge !== null ? ` • ${displayAge} yrs` : ''}
+                    </span>
+                  </p>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <EmployeeResumeCard compact currentUser={currentUser} onResumeUpdated={onResumeUpdated} />
         </div>
       </div>
     </div>
@@ -4198,6 +4610,11 @@ function EmployeeProfile({ role, employees, setEmployees, currentUser, onResumeU
                 </div>
               </div>
             )}
+          </div>
+        )}
+        {!isHr && !isManager && (
+          <div className="mt-6">
+            <ManagerAccessCard />
           </div>
         )}
       </div>
